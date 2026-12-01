@@ -2,20 +2,24 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import signal
 import sys
+import time
 from datetime import datetime, timezone
-from typing import Optional
+from pathlib import Path
+from typing import Any, IO, Optional
 
 import click
 from rich.console import Console
 from rich.table import Table
 
 from gphotos import __version__
-from gphotos.config import CONFIG_KEYS, ConfigManager
+from gphotos.config import CONFIG_KEYS, ConfigManager, Credential, parse_auth_params
 from gphotos.core import (
     CancelToken,
+    CoreError,
     DeletePolicy,
     FileProgress as CoreFileProgress,
     FileResult,
@@ -31,9 +35,52 @@ from gphotos.rich_display import RichUploadDisplay, _format_size
 from gphotos.upload import UploadManager
 from gphotos.upload_cache import UploadCache
 
+EXIT_SUCCESS = 0
+EXIT_USAGE_ERROR = 2
 EXIT_CRED_ERROR = 3
 EXIT_INPUT_ERROR = 4
+EXIT_PARTIAL_FAILURE = 5
+EXIT_ALL_FAILED = 6
 EXIT_CANCELLED = 130
+
+_SAFE_LAST_RUN_KEYS = frozenset(
+    {
+        "timestamp",
+        "account_email",
+        "total_files",
+        "uploaded",
+        "skipped",
+        "failed",
+        "cancelled",
+        "deleted",
+        "total_bytes",
+        "elapsed_seconds",
+        "status",
+    }
+)
+
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)(Token=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(androidId=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(android_id=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)[^\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"aas_et/[^\s&\"']+"), "[REDACTED]"),
+    (re.compile(r"(?i)((?:https?|socks5h?)://)([^:@\s]+):([^@\s]+)@"), r"\1[REDACTED]:[REDACTED]@"),
+)
+
+
+def _is_stdout_tty() -> bool:
+    try:
+        return sys.stdout.isatty()
+    except Exception:
+        return False
+
+
+def _is_stderr_tty() -> bool:
+    try:
+        return sys.stderr.isatty()
+    except Exception:
+        return False
 
 
 def _is_interactive_tty() -> bool:
@@ -41,6 +88,112 @@ def _is_interactive_tty() -> bool:
         return sys.stdout.isatty() and sys.stdin.isatty()
     except Exception:
         return False
+
+
+def _effective_no_color(flag: bool = False) -> bool:
+    return bool(flag or os.environ.get("NO_COLOR") or not _is_stdout_tty())
+
+
+def _make_console(*, err: bool = False, no_color: bool = False) -> Console:
+    tty = _is_stderr_tty() if err else _is_stdout_tty()
+    disable_color = bool(no_color or os.environ.get("NO_COLOR") or not _is_stdout_tty() or not tty)
+    if disable_color:
+        return Console(
+            stderr=err,
+            no_color=True,
+            color_system=None,
+            force_terminal=False,
+            highlight=False,
+        )
+    return Console(stderr=err)
+
+
+def _utc_iso_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _redact_secrets(text: str, cred: Optional[Credential] = None) -> str:
+    if not text:
+        return text
+    out = text
+    if cred is not None and cred.auth_string:
+        raw_auth = cred.auth_string.strip()
+        if raw_auth:
+            out = out.replace(raw_auth, "[REDACTED]")
+        params = parse_auth_params(raw_auth)
+        for key in ("Token", "androidId", "android_id"):
+            val = params.get(key)
+            if val:
+                out = out.replace(val, "[REDACTED]")
+    for pattern, repl in _SECRET_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def _redact_obj(value: Any, cred: Optional[Credential] = None) -> Any:
+    if isinstance(value, str):
+        return _redact_secrets(value, cred=cred)
+    if isinstance(value, list):
+        return [_redact_obj(item, cred=cred) for item in value]
+    if isinstance(value, tuple):
+        return [_redact_obj(item, cred=cred) for item in value]
+    if isinstance(value, dict):
+        return {k: _redact_obj(v, cred=cred) for k, v in value.items()}
+    return value
+
+
+def _sanitize_last_run(last_run: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    if not isinstance(last_run, dict):
+        return None
+    return {k: _redact_obj(v) for k, v in last_run.items() if k in _SAFE_LAST_RUN_KEYS}
+
+
+class _EventSink:
+    """Writes redacted schema_version=1 NDJSON events to --json-lines stdout and/or --log-file."""
+
+    def __init__(self, *, json_lines: bool = False, log_file: Optional[str] = None):
+        self._json_lines = json_lines
+        self._log_fp: Optional[IO[str]] = None
+        if log_file:
+            path = Path(log_file)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._log_fp = path.open("a", encoding="utf-8")
+
+    def emit(
+        self,
+        event_type: str,
+        *,
+        cred: Optional[Credential] = None,
+        **fields: Any,
+    ) -> None:
+        if not self._json_lines and self._log_fp is None:
+            return
+        payload = {
+            "schema_version": 1,
+            "timestamp": _utc_iso_now(),
+            "event": event_type,
+            **fields,
+        }
+        redacted = _redact_obj(payload, cred=cred)
+        line = json.dumps(redacted, ensure_ascii=False)
+        if self._json_lines:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        if self._log_fp is not None:
+            self._log_fp.write(line + "\n")
+            self._log_fp.flush()
+
+    def close(self) -> None:
+        if self._log_fp is not None:
+            try:
+                self._log_fp.close()
+            finally:
+                self._log_fp = None
+
+
+def _emit_json(payload: dict[str, Any], cred: Optional[Credential] = None) -> None:
+    redacted = _redact_obj(payload, cred=cred)
+    click.echo(json.dumps(redacted, indent=2, ensure_ascii=False))
 
 
 def _print_available_accounts(config: ConfigManager) -> None:
@@ -77,8 +230,28 @@ def _format_last_run(last_run: Optional[dict]) -> str:
     return f"{ts} ({status}): {', '.join(parts)}, {total_bytes}{acct_part}"
 
 
-def _show_status(config: ConfigManager) -> None:
+def _build_status_payload(config: ConfigManager, cache: UploadCache) -> dict[str, Any]:
+    last_run = _sanitize_last_run(config.load_last_run())
+    return {
+        "schema_version": 1,
+        "command": "status",
+        "ok": True,
+        "active_account": config.config.selected_email or None,
+        "accounts_count": len(config.config.credentials),
+        "config_path": str(config.config_path),
+        "last_run_path": str(config.last_run_path),
+        "last_run": last_run,
+        "resumable_sessions": cache.active_count(),
+        "resume_cache_path": str(cache.path),
+    }
+
+
+def _show_status(config: ConfigManager, *, json_output: bool = False) -> None:
     cache = UploadCache()
+    if json_output:
+        _emit_json(_build_status_payload(config, cache))
+        return
+
     active_email = config.config.selected_email or "none (run: gpic creds add)"
     last_run = config.load_last_run()
     resumable_count = cache.active_count()
@@ -98,37 +271,100 @@ def _show_status(config: ConfigManager) -> None:
 
 
 @click.group(invoke_without_command=True)
-@click.version_option(version=__version__, prog_name="gphotos")
+@click.version_option(version=__version__, prog_name="gpic")
+@click.option("-q", "--quiet", is_flag=True, help="Suppress progress output; show errors only")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors and live terminal UI")
+@click.option(
+    "--log-file",
+    default=None,
+    type=click.Path(dir_okay=False, path_type=str),
+    help="Write JSON-line events to PATH without secrets",
+)
 @click.pass_context
-def cli(ctx):
+def cli(ctx, quiet, no_color, log_file):
+    """Push photos and videos to Google Photos.
+
+    Exit codes:
+    \b
+      0    Success
+      2    Usage error
+      3    Authentication or authorization error
+      4    No runnable files
+      5    Partial failure (some uploaded/skipped, some failed)
+      6    All runnable files failed
+      130  Cancelled
+    """
     ctx.ensure_object(dict)
     ctx.obj["config"] = ConfigManager()
+    ctx.obj["quiet"] = bool(quiet)
+    ctx.obj["no_color"] = bool(no_color)
+    ctx.obj["log_file"] = log_file
     if ctx.invoked_subcommand is None:
         _show_status(ctx.obj["config"])
 
 
 @cli.command()
+@click.option("--json", "json_output", is_flag=True, help="Output status as JSON")
 @click.pass_context
-def status(ctx):
+def status(ctx, json_output):
     """Show offline account, config, last run, and resume status."""
     config: ConfigManager = ctx.obj["config"]
-    _show_status(config)
+    _show_status(config, json_output=json_output)
 
 
 @cli.command()
-def version():
-    click.echo(f"gphotos-py v{__version__}")
+@click.option("--json", "json_output", is_flag=True, help="Output version as JSON")
+def version(json_output):
+    """Show gpic version information."""
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "version",
+                "ok": True,
+                "name": "gpic",
+                "version": __version__,
+            }
+        )
+        return
+    click.echo(f"gpic v{__version__}")
 
 
 @cli.group()
 def creds():
+    """Manage stored Google Photos credentials."""
     pass
 
 
 @creds.command("list")
+@click.option("--json", "json_output", is_flag=True, help="Output credentials as JSON")
 @click.pass_context
-def creds_list(ctx):
+def creds_list(ctx, json_output):
+    """List stored accounts without exposing tokens or androidId."""
     config: ConfigManager = ctx.obj["config"]
+    active_email = config.config.selected_email.lower()
+
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "creds list",
+                "ok": True,
+                "active_account": config.config.selected_email or None,
+                "credentials": [
+                    {
+                        "email": c.email,
+                        "active": c.email.lower() == active_email,
+                        "token_present": c.has_token(),
+                        "service": c.effective_service() or None,
+                        "last_used": c.last_used or None,
+                    }
+                    for c in config.config.credentials
+                ],
+            }
+        )
+        return
+
     if not config.config.credentials:
         click.echo("No credentials stored.")
         return
@@ -140,7 +376,6 @@ def creds_list(ctx):
     table.add_column("Service", overflow="fold")
     table.add_column("Last Used", overflow="fold")
 
-    active_email = config.config.selected_email.lower()
     for c in config.config.credentials:
         is_active = "yes" if c.email.lower() == active_email else ""
         token_present = "yes" if c.has_token() else "no"
@@ -148,7 +383,7 @@ def creds_list(ctx):
         last_used = c.last_used or "never"
         table.add_row(c.email, is_active, token_present, service, last_used)
 
-    Console().print(table)
+    _make_console(no_color=bool(ctx.obj.get("no_color"))).print(table)
 
 
 @creds.command("add")
@@ -265,15 +500,44 @@ def config_show(ctx):
 
 @config_group.command("get")
 @click.argument("key")
+@click.option("--json", "json_output", is_flag=True, help="Output setting as JSON")
 @click.pass_context
-def config_get(ctx, key):
+def config_get(ctx, key, json_output):
     """Get a configuration setting value."""
     config: ConfigManager = ctx.obj["config"]
     try:
         val = config.get_setting(key)
     except KeyError as e:
+        if json_output:
+            _emit_json(
+                {
+                    "schema_version": 1,
+                    "command": "config get",
+                    "ok": False,
+                    "key": key,
+                    "value": None,
+                    "error": {
+                        "code": "usage_error",
+                        "message": str(e.args[0]),
+                        "hint": "Run 'gpic config show' to list valid keys.",
+                    },
+                }
+            )
+            ctx.exit(EXIT_USAGE_ERROR)
+            return
         click.echo(f"Error: {e.args[0]}", err=True)
-        ctx.exit(2)
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "config get",
+                "ok": True,
+                "key": key.strip().lower(),
+                "value": val,
+            }
+        )
         return
     click.echo(val)
 
@@ -289,7 +553,7 @@ def config_set(ctx, key, value):
         updated = config.set_setting(key, value)
     except KeyError as e:
         click.echo(f"Error: {e.args[0]}", err=True)
-        ctx.exit(2)
+        ctx.exit(EXIT_USAGE_ERROR)
         return
     except ValueError as e:
         click.echo(f"Error: {e}", err=True)
@@ -297,7 +561,7 @@ def config_set(ctx, key, value):
             _print_available_accounts(config)
             ctx.exit(EXIT_CRED_ERROR)
         else:
-            ctx.exit(2)
+            ctx.exit(EXIT_USAGE_ERROR)
         return
 
     click.echo(f"Set {key.strip().lower()} = {updated or '(none)'}")
@@ -399,9 +663,11 @@ def _format_resume_command(
 def _print_final_report(
     run_result: RunResult,
     upload_plan: UploadPlan,
-    json_output: bool,
+    *,
+    err: bool,
+    no_color: bool,
 ) -> None:
-    console = Console(stderr=json_output)
+    console = _make_console(err=err, no_color=no_color)
     table = Table(title="Upload Report", show_header=True)
     table.add_column("Path", overflow="fold")
     table.add_column("Status", no_wrap=True)
@@ -427,19 +693,19 @@ def _print_final_report(
         f"Totals: {s.uploaded} uploaded, {s.skipped} skipped, {s.failed} failed, "
         f"{s.cancelled} cancelled, {s.deleted} deleted | "
         f"{format_size(s.total_bytes)} | {s.elapsed_seconds:.2f}s",
-        err=json_output,
+        err=err,
     )
 
     if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED:
         deleted_items = [r for r in run_result.results if r.deleted]
         kept_items = [r for r in run_result.results if not r.deleted]
-        click.echo("Delete report:", err=json_output)
+        click.echo("Delete report:", err=err)
         for r in deleted_items:
-            click.echo(f"  DELETED: {r.path} ({r.delete_reason})", err=json_output)
+            click.echo(f"  DELETED: {r.path} ({r.delete_reason})", err=err)
         for r in kept_items:
             click.echo(
                 f"  KEPT: {r.path} ({r.delete_reason or 'not deleted'})",
-                err=json_output,
+                err=err,
             )
 
     if s.album_errors:
@@ -472,7 +738,7 @@ def _save_last_run(config: ConfigManager, run_result: RunResult) -> None:
     )
 
 
-def _plan_to_dict(upload_plan: UploadPlan) -> dict:
+def _plan_to_dict(upload_plan: UploadPlan) -> dict[str, Any]:
     return {
         "dry_run": True,
         "account_email": upload_plan.account_email,
@@ -518,34 +784,106 @@ def _plan_to_dict(upload_plan: UploadPlan) -> dict:
     }
 
 
-def _run_result_to_dict(run_result: RunResult) -> dict:
-    s = run_result.summary
+def _empty_totals(total: int = 0, total_bytes: int = 0) -> dict[str, int]:
     return {
-        "total": s.total_files,
-        "uploaded": s.uploaded,
-        "skipped": s.skipped,
-        "failed": s.failed,
-        "cancelled": s.cancelled,
-        "deleted": s.deleted,
-        "total_bytes": s.total_bytes,
-        "elapsed_seconds": round(s.elapsed_seconds, 3),
-        "was_cancelled": run_result.cancelled,
-        "succeeded": s.uploaded + s.skipped,
-        "results": [
-            {
-                "path": r.path,
-                "success": r.status in ("uploaded", "skipped"),
-                "status": r.status,
-                "media_key": r.media_key,
-                "reason": r.reason,
-                "deleted": r.deleted,
-                "delete_reason": r.delete_reason,
-                "error_code": r.error_code,
-                "error": r.error,
-            }
-            for r in run_result.results
-        ],
+        "total": total,
+        "uploaded": 0,
+        "skipped": 0,
+        "failed": 0,
+        "cancelled": 0,
+        "deleted": 0,
+        "bytes": total_bytes,
     }
+
+
+def _build_upload_envelope(
+    *,
+    ok: bool,
+    started_at: str,
+    duration_ms: int,
+    account: Optional[str],
+    totals: dict[str, int],
+    results: list[dict[str, Any]],
+    error: Optional[dict[str, Optional[str]]] = None,
+    dry_run: bool = False,
+    plan_data: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "schema_version": 1,
+        "command": "upload",
+        "ok": ok,
+        "started_at": started_at,
+        "duration_ms": duration_ms,
+        "account": account,
+        "totals": totals,
+        "results": results,
+        "error": error,
+    }
+    if dry_run:
+        payload["dry_run"] = True
+        if plan_data is not None:
+            payload["plan"] = plan_data
+    return payload
+
+
+def _results_to_schema(results: tuple[FileResult, ...]) -> list[dict[str, Any]]:
+    return [
+        {
+            "path": r.path,
+            "status": r.status,
+            "media_key": r.media_key or None,
+            "deleted": r.deleted,
+            "reason": r.reason or None,
+            "error": r.error or None,
+        }
+        for r in results
+    ]
+
+
+def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, Optional[str]]]]:
+    if run_result.cancelled:
+        return (
+            EXIT_CANCELLED,
+            {
+                "code": "cancelled",
+                "message": "Upload cancelled.",
+                "hint": "Re-run the upload command to resume from cached progress.",
+            },
+        )
+    s = run_result.summary
+    if s.failed == 0:
+        return EXIT_SUCCESS, None
+
+    succeeded = s.uploaded + s.skipped
+    if succeeded > 0:
+        return (
+            EXIT_PARTIAL_FAILURE,
+            {
+                "code": "partial_failure",
+                "message": f"{s.failed} of {s.total_files} file(s) failed to upload.",
+                "hint": "Inspect per-file errors in 'results' and retry failed files.",
+            },
+        )
+
+    failed_results = [r for r in run_result.results if r.status == "failed"]
+    if failed_results and all(r.error_code == "AUTH_ERROR" for r in failed_results):
+        return (
+            EXIT_CRED_ERROR,
+            {
+                "code": "auth_error",
+                "message": "Authentication or authorization failed for all files.",
+                "hint": "Refresh credentials with: gpic creds add",
+            },
+        )
+
+    return (
+        EXIT_ALL_FAILED,
+        {
+            "code": "all_failed",
+            "message": f"All {s.failed} runnable file(s) failed to upload.",
+            "hint": "Inspect per-file errors in 'results' and check network or credentials.",
+        },
+    )
 
 
 @cli.command()
@@ -559,183 +897,483 @@ def _run_result_to_dict(run_result: RunResult) -> dict:
 @click.option("--saver", is_flag=True, default=None, help="Storage saver mode (mimics Pixel 2)")
 @click.option("--quota", is_flag=True, default=None, help="Use storage quota (mimics Pixel 8)")
 @click.option("--proxy", default=None, help="HTTP proxy URL")
-@click.option("--json", "json_output", is_flag=True, help="Output JSON summary")
+@click.option("--json", "json_output", is_flag=True, help="Output one JSON summary document on stdout")
+@click.option("--json-lines", is_flag=True, help="Output newline-delimited JSON event objects on stdout")
 @click.option("--sort-size", is_flag=True, help="Process largest files first")
 @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts")
 @click.option("--dry-run", is_flag=True, help="Show plan and exit without network calls or deletions")
+@click.option("-q", "--quiet", is_flag=True, help="Suppress progress output; show errors only")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors and live terminal UI")
+@click.option(
+    "--log-file",
+    default=None,
+    type=click.Path(dir_okay=False, path_type=str),
+    help="Write JSON-line events to PATH without secrets",
+)
 @click.pass_context
 def upload(
     ctx, paths, recursive, threads, force, delete, album, account,
-    saver, quota, proxy, json_output, sort_size, yes, dry_run,
+    saver, quota, proxy, json_output, json_lines, sort_size, yes, dry_run,
+    quiet, no_color, log_file,
 ):
+    """Upload media files and directories to Google Photos.
+
+    Exit codes:
+    \b
+      0    Success
+      2    Usage error
+      3    Authentication or authorization error
+      4    No runnable files
+      5    Partial failure (some uploaded/skipped, some failed)
+      6    All runnable files failed
+      130  Cancelled
+    """
+    started_at = _utc_iso_now()
+    started_mono = time.monotonic()
+
+    eff_quiet = bool(quiet or ctx.obj.get("quiet"))
+    eff_no_color = bool(no_color or ctx.obj.get("no_color") or os.environ.get("NO_COLOR"))
+    eff_log_file = log_file or ctx.obj.get("log_file")
+    json_mode = bool(json_output or json_lines)
+
     config: ConfigManager = ctx.obj["config"]
-    if not config.config.credentials:
-        click.echo("No credentials found. Add one with: gpic creds add", err=True)
-        ctx.exit(EXIT_CRED_ERROR)
+    upload_cred: Optional[Credential] = None
+    resolved_account: Optional[str] = account or config.config.selected_email or None
+
+    try:
+        sink = _EventSink(
+            json_lines=bool(json_lines and not json_output),
+            log_file=eff_log_file,
+        )
+    except OSError as e:
+        msg = f"Cannot open log file '{eff_log_file}': {e}"
+        click.echo(f"Error: {msg}", err=True)
+        if json_output:
+            _emit_json(
+                _build_upload_envelope(
+                    ok=False,
+                    started_at=started_at,
+                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
+                    account=resolved_account,
+                    totals=_empty_totals(),
+                    results=[],
+                    error={
+                        "code": "usage_error",
+                        "message": msg,
+                        "hint": "Verify the --log-file path is writable.",
+                    },
+                )
+            )
+        ctx.exit(EXIT_USAGE_ERROR)
         return
 
-    if account:
-        upload_cred = config.get_credential(account)
-        if not upload_cred:
-            click.echo(f"No credential matching '{account}'", err=True)
-            _print_available_accounts(config)
-            ctx.exit(EXIT_CRED_ERROR)
-            return
-    else:
-        if not config.config.selected_email:
-            click.echo("No active credential. Add one with: gpic creds add", err=True)
-            ctx.exit(EXIT_CRED_ERROR)
-            return
-        upload_cred = config.get_credential(config.config.selected_email)
-        if not upload_cred:
-            click.echo(f"Active credential '{config.config.selected_email}' not found", err=True)
-            _print_available_accounts(config)
-            ctx.exit(EXIT_CRED_ERROR)
-            return
-
-    eff_recursive = config.config.recursive if recursive is None else recursive
-    eff_threads = config.config.upload_threads if threads is None else threads
-    if eff_threads < 0:
-        click.echo("Error: --threads must be 0 (auto) or positive.", err=True)
-        ctx.exit(EXIT_INPUT_ERROR)
-        return
-    eff_force = config.config.force_upload if force is None else force
-    eff_delete = config.config.delete_after_upload if delete is None else delete
-    if saver is None and quota is None:
-        eff_saver = config.config.saver_mode
-        eff_quota = config.config.use_quota
-    else:
-        eff_saver = bool(saver)
-        eff_quota = bool(quota)
-    eff_proxy = config.config.proxy if proxy is None else proxy
-    delete_policy = DeletePolicy.DELETE_VERIFIED if eff_delete else DeletePolicy.KEEP
-
-    scan_result = core_scan(list(paths), recursive=eff_recursive)
-    if not scan_result.files:
-        click.echo("Error: No runnable files found to upload.", err=True)
-        for issue in scan_result.issues:
-            click.echo(f"  [{issue.kind}] {issue.path}: {issue.message}", err=True)
-        ctx.exit(EXIT_INPUT_ERROR)
-        return
-
-    options = UploadOptions(
-        threads=eff_threads,
-        force=eff_force,
-        recursive=eff_recursive,
-        delete_policy=delete_policy,
-        album=album,
-        saver=eff_saver,
-        use_quota=eff_quota,
-        proxy=eff_proxy,
-        sort_size=sort_size,
-    )
-    upload_plan = core_plan(
-        scan_result,
-        options,
-        upload_cred,
-        auto_threads_fn=UploadManager.auto_threads,
-    )
-
-    _print_preflight(upload_plan, err=json_output)
-
-    if sort_size:
-        click.echo("Sorting: largest files first", err=json_output)
-
-    if dry_run:
-        click.echo(
-            "Dry run: no network requests made, no files uploaded or deleted.",
-            err=json_output,
+    def _finish(
+        *,
+        exit_code: int,
+        totals: dict[str, int],
+        results: list[dict[str, Any]],
+        error: Optional[dict[str, Optional[str]]] = None,
+        dry_run_flag: bool = False,
+        plan_data: Optional[dict[str, Any]] = None,
+        account_email: Optional[str] = None,
+    ) -> None:
+        duration_ms = int(round((time.monotonic() - started_mono) * 1000))
+        acct = account_email if account_email is not None else resolved_account
+        if error is not None:
+            sink.emit(
+                "error",
+                cred=upload_cred,
+                code=error.get("code") or "error",
+                message=error.get("message") or "",
+                hint=error.get("hint"),
+            )
+        sink.emit(
+            "run_end",
+            cred=upload_cred,
+            command="upload",
+            ok=(exit_code == EXIT_SUCCESS),
+            exit_code=exit_code,
+            duration_ms=duration_ms,
+            account=acct,
+            totals=totals,
+            error=error,
+            dry_run=dry_run_flag,
         )
         if json_output:
-            click.echo(json.dumps(_plan_to_dict(upload_plan), indent=2))
-        return
-
-    if delete_policy == DeletePolicy.DELETE_VERIFIED and not yes:
-        click.confirm(
-            f"Delete {upload_plan.total_files} local file(s) after verified upload or exact SHA-1 match?",
-            default=False,
-            abort=True,
-            err=json_output,
-        )
-    elif not yes and _is_interactive_tty():
-        click.confirm("Proceed with upload?", default=True, abort=True, err=json_output)
-
-    config.mark_used(upload_cred.email)
-
-    cancel_token = CancelToken()
-    sigint_count = 0
-    previous_sigint = signal.getsignal(signal.SIGINT)
-
-    def _on_sigint(sig, frame):
-        nonlocal sigint_count
-        sigint_count += 1
-        if sigint_count > 1:
-            sys.stderr.write("\nForce quitting...\n")
-            os._exit(1)
-        sys.stderr.write("\nCancelling... (press Ctrl+C again to force quit)\n")
-        cancel_token.cancel()
-
-    signal.signal(signal.SIGINT, _on_sigint)
-
-    tracker = ProgressTracker()
-    for pf in upload_plan.files:
-        tracker.add_file(pf.path, pf.size_bytes)
-
-    display_console = Console(stderr=json_output)
-    try:
-        with RichUploadDisplay(
-            tracker,
-            upload_plan.total_files,
-            upload_plan.total_bytes,
-            console=display_console,
-        ) as display:
-            def _observer(event: object) -> None:
-                if isinstance(event, CoreFileProgress):
-                    display.update_file(event)
-                elif isinstance(event, FileResult):
-                    if event.status == "uploaded":
-                        tracker.completed += 1
-                    elif event.status == "skipped":
-                        tracker.skipped += 1
-                    elif event.status in ("failed", "cancelled"):
-                        tracker.failed += 1
-
-            run_result = core_run(
-                upload_plan,
-                observer=_observer,
-                cancel_token=cancel_token,
-                manager_cls=UploadManager,
+            _emit_json(
+                _build_upload_envelope(
+                    ok=(exit_code == EXIT_SUCCESS),
+                    started_at=started_at,
+                    duration_ms=duration_ms,
+                    account=acct,
+                    totals=totals,
+                    results=results,
+                    error=error,
+                    dry_run=dry_run_flag,
+                    plan_data=plan_data,
+                ),
+                cred=upload_cred,
             )
-    finally:
-        signal.signal(signal.SIGINT, previous_sigint)
+        if exit_code != EXIT_SUCCESS:
+            ctx.exit(exit_code)
 
-    _save_last_run(config, run_result)
-    _print_final_report(run_result, upload_plan, json_output=json_output)
+    try:
+        if json_output and json_lines:
+            msg = "--json and --json-lines cannot be used together."
+            click.echo(f"Error: {msg}", err=True)
+            _finish(
+                exit_code=EXIT_USAGE_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "usage_error",
+                    "message": msg,
+                    "hint": "Pass either --json or --json-lines, not both.",
+                },
+            )
+            return
 
-    if run_result.cancelled:
-        cache = UploadCache()
-        resume_cmd = _format_resume_command(
-            paths=paths,
-            recursive=eff_recursive,
+        if not config.config.credentials:
+            msg = "No credentials found. Add one with: gpic creds add"
+            click.echo(msg, err=True)
+            _finish(
+                exit_code=EXIT_CRED_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "auth_error",
+                    "message": msg,
+                    "hint": "Run 'gpic creds add' to store a Google Photos credential.",
+                },
+            )
+            return
+
+        if account:
+            upload_cred = config.get_credential(account)
+            if not upload_cred:
+                msg = f"No credential matching '{account}'"
+                click.echo(msg, err=True)
+                _print_available_accounts(config)
+                _finish(
+                    exit_code=EXIT_CRED_ERROR,
+                    totals=_empty_totals(),
+                    results=[],
+                    error={
+                        "code": "auth_error",
+                        "message": msg,
+                        "hint": "Run 'gpic creds list' to see available accounts.",
+                    },
+                )
+                return
+        else:
+            if not config.config.selected_email:
+                msg = "No active credential. Add one with: gpic creds add"
+                click.echo(msg, err=True)
+                _finish(
+                    exit_code=EXIT_CRED_ERROR,
+                    totals=_empty_totals(),
+                    results=[],
+                    error={
+                        "code": "auth_error",
+                        "message": msg,
+                        "hint": "Run 'gpic creds add' or 'gpic creds set <email>'.",
+                    },
+                )
+                return
+            upload_cred = config.get_credential(config.config.selected_email)
+            if not upload_cred:
+                msg = f"Active credential '{config.config.selected_email}' not found"
+                click.echo(msg, err=True)
+                _print_available_accounts(config)
+                _finish(
+                    exit_code=EXIT_CRED_ERROR,
+                    totals=_empty_totals(),
+                    results=[],
+                    error={
+                        "code": "auth_error",
+                        "message": msg,
+                        "hint": "Run 'gpic creds list' to see available accounts.",
+                    },
+                )
+                return
+
+        resolved_account = upload_cred.email
+
+        eff_recursive = config.config.recursive if recursive is None else recursive
+        eff_threads = config.config.upload_threads if threads is None else threads
+        if eff_threads < 0:
+            msg = "--threads must be 0 (auto) or positive."
+            click.echo(f"Error: {msg}", err=True)
+            _finish(
+                exit_code=EXIT_USAGE_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "usage_error",
+                    "message": msg,
+                    "hint": "Pass -t 0 for auto-detect or a positive integer.",
+                },
+            )
+            return
+
+        eff_force = config.config.force_upload if force is None else force
+        eff_delete = config.config.delete_after_upload if delete is None else delete
+        if saver is None and quota is None:
+            eff_saver = config.config.saver_mode
+            eff_quota = config.config.use_quota
+        else:
+            eff_saver = bool(saver)
+            eff_quota = bool(quota)
+        eff_proxy = config.config.proxy if proxy is None else proxy
+        delete_policy = DeletePolicy.DELETE_VERIFIED if eff_delete else DeletePolicy.KEEP
+
+        scan_result = core_scan(list(paths), recursive=eff_recursive)
+        for issue in scan_result.issues:
+            sink.emit(
+                "scan_issue",
+                cred=upload_cred,
+                kind=issue.kind,
+                code=issue.code,
+                path=issue.path,
+                message=issue.message,
+            )
+
+        if not scan_result.files:
+            msg = "No runnable files found to upload."
+            click.echo(f"Error: {msg}", err=True)
+            for issue in scan_result.issues:
+                click.echo(f"  [{issue.kind}] {issue.path}: {issue.message}", err=True)
+            _finish(
+                exit_code=EXIT_INPUT_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "no_runnable_files",
+                    "message": msg,
+                    "hint": "Verify the input path(s) exist and contain supported media files.",
+                },
+            )
+            return
+
+        options = UploadOptions(
             threads=eff_threads,
             force=eff_force,
-            delete=eff_delete,
+            recursive=eff_recursive,
+            delete_policy=delete_policy,
             album=album,
-            account=account,
             saver=eff_saver,
-            quota=eff_quota,
+            use_quota=eff_quota,
             proxy=eff_proxy,
             sort_size=sort_size,
         )
-        click.echo("", err=json_output)
-        click.echo("Upload interrupted by user (partial results above).", err=json_output)
-        click.echo(f"Resume state path: {cache.path}", err=json_output)
-        click.echo(f"Resume command: {resume_cmd}", err=json_output)
+        upload_plan = core_plan(
+            scan_result,
+            options,
+            upload_cred,
+            auto_threads_fn=UploadManager.auto_threads,
+        )
 
-    if json_output:
-        click.echo(json.dumps(_run_result_to_dict(run_result), indent=2))
+        sink.emit(
+            "run_start",
+            cred=upload_cred,
+            command="upload",
+            account=upload_plan.account_email,
+            total_files=upload_plan.total_files,
+            total_bytes=upload_plan.total_bytes,
+            threads=upload_plan.threads,
+            dry_run=bool(dry_run),
+        )
 
-    if run_result.cancelled:
-        ctx.exit(EXIT_CANCELLED)
-    elif run_result.summary.failed > 0:
-        ctx.exit(1)
+        if not eff_quiet:
+            _print_preflight(upload_plan, err=json_mode)
+            if sort_size:
+                click.echo("Sorting: largest files first", err=json_mode)
+
+        if dry_run:
+            if not eff_quiet:
+                click.echo(
+                    "Dry run: no network requests made, no files uploaded or deleted.",
+                    err=json_mode,
+                )
+            _finish(
+                exit_code=EXIT_SUCCESS,
+                totals=_empty_totals(upload_plan.total_files, upload_plan.total_bytes),
+                results=[],
+                error=None,
+                dry_run_flag=True,
+                plan_data=_plan_to_dict(upload_plan),
+                account_email=upload_plan.account_email,
+            )
+            return
+
+        try:
+            if delete_policy == DeletePolicy.DELETE_VERIFIED and not yes:
+                click.confirm(
+                    f"Delete {upload_plan.total_files} local file(s) after verified upload or exact SHA-1 match?",
+                    default=False,
+                    abort=True,
+                    err=json_mode,
+                )
+            elif not yes and _is_interactive_tty():
+                click.confirm("Proceed with upload?", default=True, abort=True, err=json_mode)
+        except click.Abort:
+            if json_mode:
+                _finish(
+                    exit_code=EXIT_CANCELLED,
+                    totals=_empty_totals(upload_plan.total_files, upload_plan.total_bytes),
+                    results=[],
+                    error={
+                        "code": "cancelled",
+                        "message": "Upload aborted before start (confirmation declined or non-interactive without --yes).",
+                        "hint": "Pass -y/--yes to skip confirmation prompts.",
+                    },
+                    account_email=upload_plan.account_email,
+                )
+                return
+            raise
+
+        config.mark_used(upload_cred.email)
+
+        cancel_token = CancelToken()
+        sigint_count = 0
+        previous_sigint = signal.getsignal(signal.SIGINT)
+
+        def _on_sigint(sig, frame):
+            nonlocal sigint_count
+            sigint_count += 1
+            if sigint_count > 1:
+                sys.stderr.write("\nForce quitting...\n")
+                os._exit(1)
+            sys.stderr.write("\nCancelling... (press Ctrl+C again to force quit)\n")
+            cancel_token.cancel()
+
+        signal.signal(signal.SIGINT, _on_sigint)
+
+        tracker = ProgressTracker()
+        for pf in upload_plan.files:
+            tracker.add_file(pf.path, pf.size_bytes)
+
+        display_console = _make_console(err=json_mode, no_color=eff_no_color)
+        use_live = _is_stdout_tty() and not eff_no_color and not json_mode and not eff_quiet
+
+        try:
+            with RichUploadDisplay(
+                tracker,
+                upload_plan.total_files,
+                upload_plan.total_bytes,
+                console=display_console,
+                no_color=eff_no_color,
+                use_live=use_live,
+                quiet=eff_quiet,
+                err=json_mode,
+            ) as display:
+                def _observer(event: object) -> None:
+                    if isinstance(event, CoreFileProgress):
+                        sink.emit(
+                            "file_progress",
+                            cred=upload_cred,
+                            path=event.file_path,
+                            file_name=event.file_name,
+                            status=event.status,
+                            bytes_uploaded=event.bytes_uploaded,
+                            total_bytes=event.total_bytes,
+                            attempt=event.attempt,
+                            message=event.message,
+                        )
+                        if not eff_quiet:
+                            display.update_file(event)
+                    elif isinstance(event, FileResult):
+                        if event.status == "uploaded":
+                            tracker.completed += 1
+                        elif event.status == "skipped":
+                            tracker.skipped += 1
+                        elif event.status in ("failed", "cancelled"):
+                            tracker.failed += 1
+                        sink.emit(
+                            "file_result",
+                            cred=upload_cred,
+                            path=event.path,
+                            status=event.status,
+                            media_key=event.media_key or None,
+                            deleted=event.deleted,
+                            reason=event.reason or None,
+                            error_code=event.error_code or None,
+                            error=event.error or None,
+                        )
+                        if not eff_quiet and hasattr(display, "note_result"):
+                            display.note_result(event)
+                    elif isinstance(event, CoreError):
+                        sink.emit(
+                            "error",
+                            cred=upload_cred,
+                            code=event.code,
+                            message=event.message,
+                            path=event.path or None,
+                            recoverable=event.recoverable,
+                        )
+                        if eff_quiet and not json_mode:
+                            clean_msg = _redact_secrets(event.message, cred=upload_cred)
+                            prefix = f"Error [{event.code}] {event.path}" if event.path else f"Error [{event.code}]"
+                            click.echo(f"{prefix}: {clean_msg}", err=True)
+
+                run_result = core_run(
+                    upload_plan,
+                    observer=_observer,
+                    cancel_token=cancel_token,
+                    manager_cls=UploadManager,
+                )
+        finally:
+            signal.signal(signal.SIGINT, previous_sigint)
+
+        _save_last_run(config, run_result)
+        if not eff_quiet:
+            _print_final_report(
+                run_result,
+                upload_plan,
+                err=json_mode,
+                no_color=eff_no_color,
+            )
+
+        if run_result.cancelled and not eff_quiet:
+            cache = UploadCache()
+            resume_cmd = _format_resume_command(
+                paths=paths,
+                recursive=eff_recursive,
+                threads=eff_threads,
+                force=eff_force,
+                delete=eff_delete,
+                album=album,
+                account=account,
+                saver=eff_saver,
+                quota=eff_quota,
+                proxy=eff_proxy,
+                sort_size=sort_size,
+            )
+            click.echo("", err=json_mode)
+            click.echo("Upload interrupted by user (partial results above).", err=json_mode)
+            click.echo(f"Resume state path: {cache.path}", err=json_mode)
+            click.echo(f"Resume command: {resume_cmd}", err=json_mode)
+
+        s = run_result.summary
+        totals = {
+            "total": s.total_files,
+            "uploaded": s.uploaded,
+            "skipped": s.skipped,
+            "failed": s.failed,
+            "cancelled": s.cancelled,
+            "deleted": s.deleted,
+            "bytes": s.total_bytes,
+        }
+        exit_code, err_obj = _classify_run_exit(run_result)
+        if eff_quiet and err_obj is not None and run_result.cancelled and not json_mode:
+            click.echo(f"Error: {err_obj['message']}", err=True)
+
+        _finish(
+            exit_code=exit_code,
+            totals=totals,
+            results=_results_to_schema(run_result.results),
+            error=err_obj,
+            account_email=run_result.account_email,
+        )
+    finally:
+        sink.close()

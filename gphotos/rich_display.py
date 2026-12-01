@@ -1,6 +1,11 @@
 """Rich-powered upload progress display with speed, ETA, and per-file bars."""
 
-from typing import Optional
+from __future__ import annotations
+
+import os
+import re
+import sys
+from typing import Any, Optional
 
 from rich.console import Console, Group, RenderableType
 from rich.live import Live
@@ -12,22 +17,31 @@ from rich.progress import (
     TimeRemainingColumn,
     TransferSpeedColumn,
 )
-from rich.table import Table
 from rich.text import Text
 
 from gphotos.progress import FileProgress, ProgressTracker
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
 
 def _format_size(size: int) -> str:
+    value = float(size)
     for unit in ("B", "KB", "MB", "GB"):
-        if size < 1024:
-            return f"{size:.1f}{unit}"
-        size /= 1024
-    return f"{size:.1f}TB"
+        if value < 1024:
+            return f"{value:.1f}{unit}"
+        value /= 1024
+    return f"{value:.1f}TB"
+
+
+def _stdout_is_tty() -> bool:
+    try:
+        return sys.stdout.isatty()
+    except Exception:
+        return False
 
 
 class RichUploadDisplay:
-    """Live-updating rich terminal display for upload progress."""
+    """Live-updating rich terminal display (or plain line updates on non-TTY/--no-color)."""
 
     def __init__(
         self,
@@ -35,14 +49,33 @@ class RichUploadDisplay:
         total_files: int,
         total_bytes: int,
         console: Optional[Console] = None,
+        *,
+        no_color: bool = False,
+        use_live: Optional[bool] = None,
+        quiet: bool = False,
+        err: Optional[bool] = None,
     ):
         self._tracker = tracker
         self._total_files = total_files
         self._total_bytes = total_bytes
         self._console = console
+        self._quiet = quiet
+        self._err = bool(err if err is not None else (console.stderr if console is not None else False))
         self._task_id: Optional[TaskID] = None
         self._file_tasks: dict[str, TaskID] = {}
         self._live: Optional[Live] = None
+        self._last_line_state: dict[str, tuple[str, int]] = {}
+        self._terminal_emitted: set[str] = set()
+
+        env_no_color = bool(os.environ.get("NO_COLOR"))
+        stdout_tty = _stdout_is_tty()
+        if quiet:
+            self._use_live = False
+        elif use_live is not None:
+            self._use_live = bool(use_live)
+        else:
+            console_tty = True if console is None else bool(console.is_terminal)
+            self._use_live = stdout_tty and console_tty and not no_color and not env_no_color
 
         # Overall progress bar
         self._overall = Progress(
@@ -70,7 +103,28 @@ class RichUploadDisplay:
         # Summary line
         self._summary = Text("")
 
+    def _write_plain_line(self, message: str) -> None:
+        if self._quiet:
+            return
+        clean = _ANSI_RE.sub("", message)
+        stream = None
+        if self._console is not None and getattr(self._console, "file", None) is not None:
+            stream = self._console.file
+        if stream is None:
+            stream = sys.stderr if self._err else sys.stdout
+        stream.write(clean + "\n")
+        stream.flush()
+
     def __enter__(self):
+        if self._quiet:
+            return self
+
+        if not self._use_live:
+            self._write_plain_line(
+                f"Uploading {self._total_files} files ({_format_size(self._total_bytes)})"
+            )
+            return self
+
         self._task_id = self._overall.add_task(
             "Files",
             total=self._total_files,
@@ -122,8 +176,59 @@ class RichUploadDisplay:
             self._files,
         )
 
+    def _plain_status_line(self, fp: FileProgress) -> None:
+        key = getattr(fp, "file_path", "") or fp.file_name
+        state = (fp.status, fp.attempt)
+        if self._last_line_state.get(key) == state:
+            return
+        self._last_line_state[key] = state
+
+        if fp.status in ("completed", "error", "skipped", "cancelled"):
+            self._terminal_emitted.add(key)
+
+        if fp.status == "completed":
+            desc = "uploaded"
+        elif fp.status == "error":
+            desc = f"failed ({fp.message})" if fp.message else "failed"
+        elif fp.status == "resuming" and fp.resumed_percentage > 0:
+            desc = f"resuming from {fp.resumed_percentage:.1f}%"
+        elif fp.attempt > 1:
+            desc = f"{fp.status} (retry {fp.attempt})"
+        else:
+            desc = fp.status
+
+        done = self._tracker.done_count
+        self._write_plain_line(f"[{done}/{self._total_files}] {fp.file_name}: {desc}")
+
+    def note_result(self, result: Any) -> None:
+        """Emit a terminal plain-line update for a FileResult if not already logged."""
+        if self._quiet or self._use_live:
+            return
+        path = getattr(result, "path", "") or ""
+        name = path.split("/")[-1].split("\\")[-1] if path else ""
+        if path in self._terminal_emitted or name in self._terminal_emitted:
+            return
+        self._terminal_emitted.add(path or name)
+        status = getattr(result, "status", "unknown")
+        media_key = getattr(result, "media_key", "")
+        error = getattr(result, "error", "")
+        detail = ""
+        if status in ("uploaded", "skipped") and media_key:
+            detail = f" ({media_key})"
+        elif status == "failed" and error:
+            detail = f" ({error})"
+        done = self._tracker.done_count
+        self._write_plain_line(f"[{done}/{self._total_files}] {name}: {status}{detail}")
+
     def update_file(self, fp: FileProgress):
-        """Update or create a per-file progress bar."""
+        """Update or create a per-file progress bar (or emit plain line update)."""
+        if self._quiet:
+            return
+
+        if not self._use_live:
+            self._plain_status_line(fp)
+            return
+
         task_id = self._file_tasks.get(fp.file_name)
 
         if fp.status in ("completed", "error", "skipped", "cancelled"):
@@ -138,12 +243,6 @@ class RichUploadDisplay:
         total = fp.total_bytes
         completed = fp.bytes_uploaded
 
-        status_tag = {
-            "hashing": "yellow",
-            "resuming": "blue",
-            "uploading": "cyan",
-            "committing": "green",
-        }.get(fp.status, "white")
         status = fp.status.capitalize()
         if fp.attempt > 1:
             status += f" [retry {fp.attempt}]"

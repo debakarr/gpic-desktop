@@ -1,1 +1,31 @@
-__version__ = "0.2.0"
+from __future__ import annotations
+
+import importlib.metadata
+import re
+from pathlib import Path
+
+
+def get_package_version() -> str:
+    """Return the installed 'gpic' package version, with pyproject.toml fallback."""
+    try:
+        ver = importlib.metadata.version("gpic")
+        if ver:
+            return ver
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    except Exception:
+        pass
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    try:
+        text = pyproject.read_text(encoding="utf-8")
+        match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+
+    return "0.2.0"
+
+
+__version__ = get_package_version()

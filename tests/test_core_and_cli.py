@@ -501,7 +501,7 @@ def test_cli_upload_delete_confirmation_and_final_report_table(
     monkeypatch.setattr(cli_mod, "UploadManager", DummyManager)
 
     res_yes = runner.invoke(cli, ["upload", "--delete", "--yes", str(dir_path)])
-    assert res_yes.exit_code == 1  # because 1 file failed
+    assert res_yes.exit_code == 5  # partial failure: 1 uploaded, 1 skipped, 1 failed
     assert not img_ok.exists()
     assert img_skip.exists()
     assert img_fail.exists()
@@ -656,7 +656,11 @@ def test_cli_upload_json_mode_keeps_stdout_valid_json(
     res = runner.invoke(cli, ["upload", "--json", str(img)])
     assert res.exit_code == 0
     payload = json.loads(res.stdout)
-    assert payload["total"] == 1
-    assert payload["uploaded"] == 1
+    assert payload["schema_version"] == 1
+    assert payload["command"] == "upload"
+    assert payload["ok"] is True
+    assert payload["totals"]["total"] == 1
+    assert payload["totals"]["uploaded"] == 1
     assert payload["results"][0]["media_key"] == "KEY_JSON"
+    assert payload["error"] is None
     assert "Preflight summary:" in res.stderr
