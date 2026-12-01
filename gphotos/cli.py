@@ -9,12 +9,25 @@ from pathlib import Path
 from typing import Optional
 
 import click
+from rich.console import Console
+from rich.table import Table
 
 from gphotos import __version__
 from gphotos.config import ConfigManager, get_config_dir
 from gphotos.upload import UploadManager, UploadResult
 from gphotos.progress import FileProgress
 from gphotos.rich_display import RichUploadDisplay, _format_size
+
+EXIT_CRED_ERROR = 3
+
+
+def _print_available_accounts(config: ConfigManager) -> None:
+    if config.config.credentials:
+        click.echo("Available accounts:", err=True)
+        for c in config.config.credentials:
+            click.echo(f"  {c.email}", err=True)
+    else:
+        click.echo("No credentials stored. Add one with: gpic creds add", err=True)
 
 
 def format_size(size: int) -> str:
@@ -46,9 +59,23 @@ def creds_list(ctx):
     if not config.config.credentials:
         click.echo("No credentials stored.")
         return
+
+    table = Table(show_header=True)
+    table.add_column("Email", no_wrap=True)
+    table.add_column("Active")
+    table.add_column("Token Present")
+    table.add_column("Service", overflow="fold")
+    table.add_column("Last Used", overflow="fold")
+
+    active_email = config.config.selected_email.lower()
     for c in config.config.credentials:
-        marker = " [active]" if c.email == config.config.selected_email else ""
-        click.echo(f"  {c.email}{marker}")
+        is_active = "yes" if c.email.lower() == active_email else ""
+        token_present = "yes" if c.has_token() else "no"
+        service = c.effective_service() or "-"
+        last_used = c.last_used or "never"
+        table.add_row(c.email, is_active, token_present, service, last_used)
+
+    Console().print(table)
 
 
 @creds.command("add")
@@ -57,45 +84,68 @@ def creds_list(ctx):
 @click.pass_context
 def creds_add(ctx, auth_string, stdin):
     """Add a credential.
-    
-    AUTH_STRING is the full auth string from ADB logcat.
-    For security, omit AUTH_STRING and use --stdin to pipe it:
-      adb logcat | grep "auth" | gphotos creds add --stdin
+
+    Prompts with hidden input by default. You can also pipe via --stdin:
+      adb logcat | grep photos.native | gpic creds add --stdin
     Or set the GP_AUTH_DATA environment variable.
+
+    Credentials are stored in plain text in the config file with owner-only
+    permissions (0600 on Unix).
     """
     config: ConfigManager = ctx.obj["config"]
-    
+
+    if auth_string:
+        click.echo(
+            "Warning: passing auth string as a positional argument exposes it in "
+            "shell history and process listings. Omit it or use --stdin instead.",
+            err=True,
+        )
+
     if stdin:
         auth_string = sys.stdin.read().strip()
     elif not auth_string:
-        env_auth = os.environ.get("GP_AUTH_DATA", "")
+        env_auth = os.environ.get("GP_AUTH_DATA", "").strip()
         if env_auth:
             auth_string = env_auth
         else:
-            click.echo("Provide auth string as argument, use --stdin, or set GP_AUTH_DATA env var", err=True)
-            return
-    
-    if not auth_string:
-        click.echo("Empty auth string", err=True)
+            auth_string = click.prompt(
+                "Auth string", hide_input=True, default="", show_default=False
+            )
+
+    try:
+        cred = config.add_credential(auth_string)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        ctx.exit(EXIT_CRED_ERROR)
         return
-    
-    cred = config.add_credential(auth_string)
-    if cred:
-        click.echo(f"Added credential for {cred.email}")
-        if not config.config.selected_email:
-            config.set_active(cred.email)
-            click.echo(f"Set as active")
-    else:
-        click.echo("Failed to parse auth string", err=True)
+
+    click.echo(f"Added credential for {cred.email}")
+    if not config.config.selected_email:
+        config.set_active(cred.email)
+        click.echo("Set as active")
 
 
 @creds.command("remove")
 @click.argument("email")
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt")
 @click.pass_context
-def creds_remove(ctx, email):
+def creds_remove(ctx, email, yes):
     config: ConfigManager = ctx.obj["config"]
-    config.remove_credential(email)
-    click.echo(f"Removed credential for {email}")
+    cred = config.get_credential(email)
+    if cred is None:
+        click.echo(f"No credential matching '{email}'. Nothing removed.", err=True)
+        _print_available_accounts(config)
+        ctx.exit(EXIT_CRED_ERROR)
+        return
+
+    if not yes:
+        click.confirm(f"Remove credential for {cred.email}?", abort=True)
+
+    if config.remove_credential(cred.email):
+        click.echo(f"Removed credential for {cred.email}")
+    else:
+        click.echo(f"No credential matching '{email}'. Nothing removed.", err=True)
+        ctx.exit(EXIT_CRED_ERROR)
 
 
 @creds.command("set")
@@ -107,6 +157,8 @@ def creds_set(ctx, email):
         click.echo(f"Active credential set to {config.config.selected_email}")
     else:
         click.echo(f"No credential matching '{email}'", err=True)
+        _print_available_accounts(config)
+        ctx.exit(EXIT_CRED_ERROR)
 
 
 @cli.command()
@@ -116,6 +168,7 @@ def creds_set(ctx, email):
 @click.option("-f", "--force", is_flag=True, help="Upload even if file exists")
 @click.option("-d", "--delete", is_flag=True, help="Delete file after upload")
 @click.option("-a", "--album", default="", help="Add to album (use AUTO for folder-based)")
+@click.option("--account", default="", help="Account email to use (defaults to active account)")
 @click.option("--saver", is_flag=True, help="Storage saver mode (mimics Pixel 2)")
 @click.option("--quota", is_flag=True, help="Use storage quota (mimics Pixel 8)")
 @click.option("--proxy", default="", help="HTTP proxy URL")
@@ -123,28 +176,39 @@ def creds_set(ctx, email):
 @click.option("--sort-size", is_flag=True, help="Process largest files first")
 @click.pass_context
 def upload(
-    ctx, paths, recursive, threads, force, delete, album,
+    ctx, paths, recursive, threads, force, delete, album, account,
     saver, quota, proxy, json_output, sort_size,
 ):
     config: ConfigManager = ctx.obj["config"]
-    if not config.config.selected_email:
-        click.echo("No active credential. Add one with: gphotos creds add <auth_string>", err=True)
-        return
-
     if not config.config.credentials:
-        click.echo("No credentials found. Add one with: gphotos creds add <auth_string>", err=True)
+        click.echo("No credentials found. Add one with: gpic creds add", err=True)
+        ctx.exit(EXIT_CRED_ERROR)
         return
 
-    active_cred = config.get_credential(config.config.selected_email)
-    if not active_cred:
-        click.echo(f"Active credential '{config.config.selected_email}' not found", err=True)
-        return
+    if account:
+        upload_cred = config.get_credential(account)
+        if not upload_cred:
+            click.echo(f"No credential matching '{account}'", err=True)
+            _print_available_accounts(config)
+            ctx.exit(EXIT_CRED_ERROR)
+            return
+    else:
+        if not config.config.selected_email:
+            click.echo("No active credential. Add one with: gpic creds add", err=True)
+            ctx.exit(EXIT_CRED_ERROR)
+            return
+        upload_cred = config.get_credential(config.config.selected_email)
+        if not upload_cred:
+            click.echo(f"Active credential '{config.config.selected_email}' not found", err=True)
+            _print_available_accounts(config)
+            ctx.exit(EXIT_CRED_ERROR)
+            return
 
     album_auto = album.upper() == "AUTO"
     album_name = "" if album_auto else album
 
     manager = UploadManager(
-        credential=active_cred,
+        credential=upload_cred,
         threads=threads,
         force=force,
         recursive=recursive,
@@ -174,6 +238,7 @@ def upload(
         threads = UploadManager.auto_threads(files)
         manager._threads = threads
 
+    click.echo(f"Account: {upload_cred.email}")
     click.echo(f"Preparing to upload {len(files)} files ({format_size(total_bytes)})")
     click.echo(f"Using {threads} upload thread(s)")
     if album_name:
@@ -183,6 +248,8 @@ def upload(
     if force:
         click.echo("Force upload: ON (will re-upload existing files)")
     click.echo("")
+
+    config.mark_used(upload_cred.email)
 
     # Handle Ctrl+C gracefully
     cancelled = False

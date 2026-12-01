@@ -32,10 +32,11 @@ class AuthManager:
 
     def _fetch_token(self, auth_string: str) -> tuple[str, int]:
         params = self._parse_auth_string(auth_string)
+        device_id = params.get("androidId") or params.get("android_id", "")
         auth_data = {
             "app": "com.google.android.apps.photos",
             "callerPkg": "com.google.android.apps.photos",
-            "device": params.get("androidId", ""),
+            "device": device_id,
         }
         for key, val in params.items():
             if key not in ("it_caveat_types", "assertion_jwt", "token_binding_alias"):
@@ -44,7 +45,7 @@ class AuthManager:
         headers = {
             "app": "com.google.android.apps.photos",
             "Content-Type": "application/x-www-form-urlencoded",
-            "device": params.get("androidId", ""),
+            "device": device_id,
             "User-Agent": "GoogleAuth/1.4 (Pixel XL PQ2A.190205.001); gzip",
         }
 
