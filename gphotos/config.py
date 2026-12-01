@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import json
 import os
 import platform
+import re
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,10 +14,72 @@ from urllib.parse import parse_qs, urlparse
 CONFIG_DIR_NAME = "gpic"
 CONFIG_FILE_NAME = "config.json"
 LAST_RUN_FILE_NAME = "last_run.json"
+RUN_HISTORY_FILE_NAME = "run_history.json"
+MAX_RUN_HISTORY = 20
 CONFIG_KEYS = ("account", "threads", "recursive", "quality", "proxy", "delete")
 VALID_QUALITIES = ("original", "saver", "quota")
 _BOOL_TRUE = {"1", "true", "yes", "on"}
 _BOOL_FALSE = {"0", "false", "no", "off"}
+
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)(Token=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(androidId=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(android_id=)[^&\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)[^\s\"']+"), r"\1[REDACTED]"),
+    (re.compile(r"aas_et/[^\s&\"']+"), "[REDACTED]"),
+    (re.compile(r"(?i)((?:https?|socks5h?)://)([^:@\s]+):([^@\s]+)@"), r"\1[REDACTED]:[REDACTED]@"),
+)
+
+_SAFE_RUN_HISTORY_KEYS = frozenset(
+    {
+        "timestamp",
+        "account_email",
+        "total_files",
+        "uploaded",
+        "skipped",
+        "failed",
+        "cancelled",
+        "deleted",
+        "total_bytes",
+        "elapsed_seconds",
+        "status",
+        "roots",
+        "failed_paths",
+        "output_dir",
+    }
+)
+
+
+def redact_secrets(text: str, cred: Optional[Credential] = None) -> str:
+    """Redact credentials, tokens, androidId, and proxy passwords from text."""
+    if not text:
+        return text
+    out = text
+    if cred is not None and cred.auth_string:
+        raw_auth = cred.auth_string.strip()
+        if raw_auth:
+            out = out.replace(raw_auth, "[REDACTED]")
+        params = parse_auth_params(raw_auth)
+        for key in ("Token", "androidId", "android_id"):
+            val = params.get(key)
+            if val:
+                out = out.replace(val, "[REDACTED]")
+    for pattern, repl in _SECRET_PATTERNS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def redact_obj(value: Any, cred: Optional[Credential] = None) -> Any:
+    """Recursively redact secrets inside nested JSON-serializable values."""
+    if isinstance(value, str):
+        return redact_secrets(value, cred=cred)
+    if isinstance(value, list):
+        return [redact_obj(item, cred=cred) for item in value]
+    if isinstance(value, tuple):
+        return [redact_obj(item, cred=cred) for item in value]
+    if isinstance(value, dict):
+        return {k: redact_obj(v, cred=cred) for k, v in value.items()}
+    return value
 
 
 def parse_auth_params(auth_string: str) -> dict[str, str]:
@@ -131,6 +196,10 @@ class ConfigManager:
     @property
     def last_run_path(self) -> Path:
         return self.config_path.parent / LAST_RUN_FILE_NAME
+
+    @property
+    def run_history_path(self) -> Path:
+        return self.config_path.parent / RUN_HISTORY_FILE_NAME
 
     def load(self):
         if self.config_path.exists():
@@ -350,13 +419,53 @@ class ConfigManager:
             "elapsed_seconds",
             "status",
         }
-        payload = {k: v for k, v in summary.items() if k in safe_keys}
-        self.last_run_path.parent.mkdir(parents=True, exist_ok=True)
-        self.last_run_path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        payload = {k: redact_obj(v) for k, v in summary.items() if k in safe_keys}
+        self._write_private_json(self.last_run_path, payload)
+
+    def load_run_history(self, limit: int = MAX_RUN_HISTORY) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        if self.run_history_path.exists():
+            try:
+                data = json.loads(self.run_history_path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    entries = [
+                        {k: redact_obj(v) for k, v in item.items() if k in _SAFE_RUN_HISTORY_KEYS}
+                        for item in data
+                        if isinstance(item, dict)
+                    ]
+            except (OSError, json.JSONDecodeError):
+                entries = []
+        if not entries:
+            last_run = self.load_last_run()
+            if isinstance(last_run, dict):
+                entries = [
+                    {k: redact_obj(v) for k, v in last_run.items() if k in _SAFE_RUN_HISTORY_KEYS}
+                ]
+        return entries[: max(1, limit)]
+
+    def append_run_history(self, entry: dict[str, Any], limit: int = MAX_RUN_HISTORY) -> None:
+        clean_entry = {k: redact_obj(v) for k, v in entry.items() if k in _SAFE_RUN_HISTORY_KEYS}
+        existing: list[dict[str, Any]] = []
+        if self.run_history_path.exists():
+            try:
+                data = json.loads(self.run_history_path.read_text(encoding="utf-8"))
+                if isinstance(data, list):
+                    existing = [
+                        {k: redact_obj(v) for k, v in item.items() if k in _SAFE_RUN_HISTORY_KEYS}
+                        for item in data
+                        if isinstance(item, dict)
+                    ]
+            except (OSError, json.JSONDecodeError):
+                existing = []
+        updated = [clean_entry, *existing][: max(1, limit)]
+        self._write_private_json(self.run_history_path, updated)
+
+    @staticmethod
+    def _write_private_json(path: Path, payload: Any) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         if platform.system() != "Windows":
             try:
-                self.last_run_path.chmod(0o600)
+                path.chmod(0o600)
             except OSError:
                 pass

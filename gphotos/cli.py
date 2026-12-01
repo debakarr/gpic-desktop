@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shlex
 import signal
 import sys
@@ -16,7 +15,13 @@ from rich.console import Console
 from rich.table import Table
 
 from gphotos import __version__
-from gphotos.config import CONFIG_KEYS, ConfigManager, Credential, parse_auth_params
+from gphotos.config import (
+    CONFIG_KEYS,
+    ConfigManager,
+    Credential,
+    redact_obj as _redact_obj,
+    redact_secrets as _redact_secrets,
+)
 from gphotos.core import (
     CancelToken,
     CoreError,
@@ -57,15 +62,6 @@ _SAFE_LAST_RUN_KEYS = frozenset(
         "elapsed_seconds",
         "status",
     }
-)
-
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?i)(Token=)[^&\s\"']+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(androidId=)[^&\s\"']+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(android_id=)[^&\s\"']+"), r"\1[REDACTED]"),
-    (re.compile(r"(?i)(Bearer\s+)[^\s\"']+"), r"\1[REDACTED]"),
-    (re.compile(r"aas_et/[^\s&\"']+"), "[REDACTED]"),
-    (re.compile(r"(?i)((?:https?|socks5h?)://)([^:@\s]+):([^@\s]+)@"), r"\1[REDACTED]:[REDACTED]@"),
 )
 
 
@@ -110,36 +106,6 @@ def _make_console(*, err: bool = False, no_color: bool = False) -> Console:
 
 def _utc_iso_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _redact_secrets(text: str, cred: Optional[Credential] = None) -> str:
-    if not text:
-        return text
-    out = text
-    if cred is not None and cred.auth_string:
-        raw_auth = cred.auth_string.strip()
-        if raw_auth:
-            out = out.replace(raw_auth, "[REDACTED]")
-        params = parse_auth_params(raw_auth)
-        for key in ("Token", "androidId", "android_id"):
-            val = params.get(key)
-            if val:
-                out = out.replace(val, "[REDACTED]")
-    for pattern, repl in _SECRET_PATTERNS:
-        out = pattern.sub(repl, out)
-    return out
-
-
-def _redact_obj(value: Any, cred: Optional[Credential] = None) -> Any:
-    if isinstance(value, str):
-        return _redact_secrets(value, cred=cred)
-    if isinstance(value, list):
-        return [_redact_obj(item, cred=cred) for item in value]
-    if isinstance(value, tuple):
-        return [_redact_obj(item, cred=cred) for item in value]
-    if isinstance(value, dict):
-        return {k: _redact_obj(v, cred=cred) for k, v in value.items()}
-    return value
 
 
 def _sanitize_last_run(last_run: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -713,7 +679,11 @@ def _print_final_report(
             click.echo(f"Album error: {err_msg}", err=True)
 
 
-def _save_last_run(config: ConfigManager, run_result: RunResult) -> None:
+def _save_last_run(
+    config: ConfigManager,
+    run_result: RunResult,
+    upload_plan: Optional[UploadPlan] = None,
+) -> None:
     s = run_result.summary
     if run_result.cancelled:
         run_status = "cancelled"
@@ -721,19 +691,34 @@ def _save_last_run(config: ConfigManager, run_result: RunResult) -> None:
         run_status = "completed_with_errors"
     else:
         run_status = "completed"
-    config.save_last_run(
+    summary = {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "account_email": run_result.account_email,
+        "total_files": s.total_files,
+        "uploaded": s.uploaded,
+        "skipped": s.skipped,
+        "failed": s.failed,
+        "cancelled": s.cancelled,
+        "deleted": s.deleted,
+        "total_bytes": s.total_bytes,
+        "elapsed_seconds": round(s.elapsed_seconds, 3),
+        "status": run_status,
+    }
+    config.save_last_run(summary)
+    roots = [r.root for r in upload_plan.roots] if upload_plan else []
+    failed_paths = [
+        fr.path for fr in run_result.results if fr.status in ("failed", "cancelled")
+    ]
+    output_dir = ""
+    if roots:
+        first_root = Path(roots[0])
+        output_dir = str(first_root if first_root.is_dir() else first_root.parent)
+    config.append_run_history(
         {
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "account_email": run_result.account_email,
-            "total_files": s.total_files,
-            "uploaded": s.uploaded,
-            "skipped": s.skipped,
-            "failed": s.failed,
-            "cancelled": s.cancelled,
-            "deleted": s.deleted,
-            "total_bytes": s.total_bytes,
-            "elapsed_seconds": round(s.elapsed_seconds, 3),
-            "status": run_status,
+            **summary,
+            "roots": roots,
+            "failed_paths": failed_paths,
+            "output_dir": output_dir,
         }
     )
 
@@ -1325,7 +1310,7 @@ def upload(
         finally:
             signal.signal(signal.SIGINT, previous_sigint)
 
-        _save_last_run(config, run_result)
+        _save_last_run(config, run_result, upload_plan=upload_plan)
         if not eff_quiet:
             _print_final_report(
                 run_result,
@@ -1377,3 +1362,86 @@ def upload(
         )
     finally:
         sink.close()
+
+
+@cli.command()
+@click.argument("paths", nargs=-1, required=False)
+@click.option("-r", "--recursive", is_flag=True, default=None, help="Scan directories recursively")
+@click.option("-t", "--threads", default=None, type=int, help="Upload threads (0=auto-detect, default: auto)")
+@click.option("-a", "--album", default="", help="Add to album (use AUTO for folder-based)")
+@click.option("--account", default="", help="Account email to use (defaults to active account)")
+@click.option("--saver", is_flag=True, default=None, help="Storage saver mode (mimics Pixel 2)")
+@click.option("--quota", is_flag=True, default=None, help="Use storage quota (mimics Pixel 8)")
+@click.option("--force", is_flag=True, default=None, help="Upload even if file exists")
+@click.option("-d", "--delete", is_flag=True, default=None, help="Delete file after verified upload/match")
+@click.option("--proxy", default=None, help="HTTP proxy URL")
+@click.option("-y", "--yes", is_flag=True, help="When non-interactive with PATHS, fall back to plain line upload")
+@click.pass_context
+def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, delete, proxy, yes):
+    """Launch interactive terminal UI for queue, plan, and live upload progress."""
+    term_val = os.environ.get("TERM", "").strip().lower()
+    is_dumb = term_val == "dumb"
+    is_tty = _is_interactive_tty()
+
+    if not is_tty or is_dumb:
+        reason = "TERM=dumb" if is_dumb else "non-interactive terminal"
+        if paths and yes:
+            click.echo(
+                f"TUI unavailable ({reason}); falling back to plain line upload.",
+                err=True,
+            )
+            ctx.invoke(
+                upload,
+                paths=paths,
+                recursive=recursive,
+                threads=threads,
+                force=force,
+                delete=delete,
+                album=album,
+                account=account,
+                saver=saver,
+                quota=quota,
+                proxy=proxy,
+                json_output=False,
+                json_lines=False,
+                sort_size=False,
+                yes=True,
+                dry_run=False,
+                quiet=False,
+                no_color=True,
+                log_file=None,
+            )
+            return
+        click.echo(
+            f"Error: Interactive TUI requires a TTY and TERM != dumb ({reason}). "
+            "Pass PATHS with --yes for plain line upload, or use 'gpic upload'.",
+            err=True,
+        )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    try:
+        from gphotos.tui import run_tui
+    except ImportError:
+        click.echo(
+            "Textual is required for 'gpic tui'. Install it with: pip install 'gpic[tui]'",
+            err=True,
+        )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    exit_code = run_tui(
+        config=ctx.obj["config"],
+        paths=list(paths),
+        recursive=recursive,
+        threads=threads,
+        album=album,
+        account=account,
+        saver=saver,
+        quota=quota,
+        force=force,
+        delete=delete,
+        proxy=proxy,
+    )
+    if exit_code:
+        ctx.exit(exit_code)
