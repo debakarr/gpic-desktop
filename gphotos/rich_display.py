@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from rich.console import Group, RenderableType
+from rich.console import Console, Group, RenderableType
 from rich.live import Live
 from rich.progress import (
     BarColumn,
@@ -29,10 +29,17 @@ def _format_size(size: int) -> str:
 class RichUploadDisplay:
     """Live-updating rich terminal display for upload progress."""
 
-    def __init__(self, tracker: ProgressTracker, total_files: int, total_bytes: int):
+    def __init__(
+        self,
+        tracker: ProgressTracker,
+        total_files: int,
+        total_bytes: int,
+        console: Optional[Console] = None,
+    ):
         self._tracker = tracker
         self._total_files = total_files
         self._total_bytes = total_bytes
+        self._console = console
         self._task_id: Optional[TaskID] = None
         self._file_tasks: dict[str, TaskID] = {}
         self._live: Optional[Live] = None
@@ -74,6 +81,7 @@ class RichUploadDisplay:
             self._build_renderable(),
             refresh_per_second=8,
             transient=False,
+            console=self._console,
         )
         self._live.__enter__()
         return self
@@ -118,7 +126,7 @@ class RichUploadDisplay:
         """Update or create a per-file progress bar."""
         task_id = self._file_tasks.get(fp.file_name)
 
-        if fp.status in ("completed", "error", "skipped"):
+        if fp.status in ("completed", "error", "skipped", "cancelled"):
             if task_id is not None:
                 try:
                     self._files.remove_task(task_id)

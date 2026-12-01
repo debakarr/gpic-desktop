@@ -17,11 +17,25 @@ CACHE_TTL = 86400
 class UploadCache:
     """Persists upload tokens to disk so cancelled uploads can resume later."""
 
-    def __init__(self):
-        self._path = get_data_dir() / "upload_cache.json"
+    def __init__(self, cache_path: Optional[Path] = None):
+        self._path = cache_path or (get_data_dir() / "upload_cache.json")
         self._cache: dict[str, dict] = {}
         self._lock = threading.Lock()
         self._load()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def active_count(self) -> int:
+        """Return count of non-expired resumable upload sessions."""
+        with self._lock:
+            now = time.time()
+            return sum(
+                1
+                for entry in self._cache.values()
+                if isinstance(entry, dict) and now - entry.get("timestamp", 0) <= CACHE_TTL
+            )
 
     def get(self, file_path: str) -> Optional[dict]:
         """Get cached upload info for a file path, or None if expired/missing."""

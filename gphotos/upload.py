@@ -16,12 +16,57 @@ from gphotos.upload_cache import UploadCache
 _HashedFile = tuple[str, bytes, str]  # file_path, sha1_bytes, sha1_b64
 
 
+def classify_error(err: Exception | str) -> str:
+    """Map an exception or error message to a stable error code."""
+    msg = str(err).lower()
+    if "cancelled" in msg or "canceled" in msg:
+        return "CANCELLED"
+    if isinstance(err, OSError):
+        return "IO_ERROR"
+    if "timed out" in msg or "timeout" in msg:
+        return "NETWORK_TIMEOUT"
+    if "429" in msg or "rate" in msg or "too many requests" in msg:
+        return "RATE_LIMITED"
+    if "401" in msg or "403" in msg or "auth" in msg or "unregistered" in msg:
+        return "AUTH_ERROR"
+    if "rejected" in msg or "no media key" in msg:
+        return "UPLOAD_REJECTED"
+    if "connect" in msg or "network" in msg or "dns" in msg or "ssl" in msg:
+        return "NETWORK_ERROR"
+    return "UPLOAD_FAILED"
+
+
 class UploadResult:
-    def __init__(self, file_path: str, success: bool, media_key: str = "", error: str = ""):
+    def __init__(
+        self,
+        file_path: str,
+        success: bool,
+        media_key: str = "",
+        error: str = "",
+        status: str = "",
+        reason: str = "",
+        verification: str = "",
+        error_code: str = "",
+        deleted: bool = False,
+        delete_reason: str = "",
+    ):
         self.file_path = file_path
         self.success = success
         self.media_key = media_key
         self.error = error
+        if status:
+            self.status = status
+        elif success:
+            self.status = "uploaded"
+        elif error == "Cancelled":
+            self.status = "cancelled"
+        else:
+            self.status = "failed"
+        self.reason = reason or error or ("Uploaded" if self.status == "uploaded" else "")
+        self.verification = verification or ("committed" if self.status == "uploaded" else "none")
+        self.error_code = error_code or ("" if success else classify_error(error or "failed"))
+        self.deleted = deleted
+        self.delete_reason = delete_reason
 
 
 class UploadManager:
@@ -117,6 +162,7 @@ class UploadManager:
         self._cancelled = True
         if self._api:
             self._api.cancel()
+        self._emit("cancelled", None)
 
     def _scan_files(self, paths: list[str]) -> list[str]:
         supported = GooglePhotosAPI.get_supported_extensions()
@@ -179,9 +225,10 @@ class UploadManager:
     def _start_normal(self, files: list[str]):
         """Normal mode: pre-hash all files for dedup, then upload."""
         hash_executor = ThreadPoolExecutor(max_workers=2)
-        hash_futures: dict = {
+        future_to_path: dict = {
             hash_executor.submit(self._hash_file, f): f for f in files
         }
+        hash_futures: Set = set(future_to_path.keys())
 
         upload_executor = ThreadPoolExecutor(max_workers=self._threads)
         upload_futures: Set = set()
@@ -189,7 +236,26 @@ class UploadManager:
         while hash_futures and not self._cancelled:
             done, hash_futures = wait(hash_futures, timeout=0.5, return_when=FIRST_COMPLETED)
             for f in done:
-                hashed = f.result()
+                file_path = future_to_path[f]
+                try:
+                    hashed = f.result()
+                except Exception as e:
+                    fp = self.progress.get(file_path)
+                    fp.status = "error"
+                    fp.message = str(e)
+                    self._emit("file_progress", fp)
+                    self.progress.failed += 1
+                    err_res = UploadResult(
+                        file_path,
+                        False,
+                        error=str(e),
+                        status="failed",
+                        reason=str(e),
+                        error_code=classify_error(e),
+                    )
+                    self.results.append(err_res)
+                    self._emit("file_result", err_res)
+                    continue
                 upload_futures.add(upload_executor.submit(self._upload_with_hash, hashed))
             self._drain_uploads(upload_futures)
 
@@ -233,17 +299,25 @@ class UploadManager:
     def _upload_force(self, file_path: str) -> UploadResult:
         """Force upload: skip dedup check, compute SHA1 during upload."""
         if self._cancelled:
-            return UploadResult(file_path, False, error="Cancelled")
+            return UploadResult(
+                file_path,
+                False,
+                error="Cancelled",
+                status="cancelled",
+                reason="Cancelled",
+                error_code="CANCELLED",
+            )
 
         fp = self.progress.get(file_path)
         api = self._api
         assert api is not None
 
-        file_name = os.path.basename(file_path)
-        timestamp = int(os.path.getmtime(file_path))
-        file_size = os.path.getsize(file_path)
-
         try:
+            file_name = os.path.basename(file_path)
+            st = os.stat(file_path)
+            timestamp = int(st.st_mtime)
+            file_size = st.st_size
+
             # Get upload token (without X-Goog-Hash — we'll compute hash during upload)
             fp.status = "uploading"
             fp.message = "Requesting upload token..."
@@ -281,14 +355,28 @@ class UploadManager:
             self._emit("file_progress", fp)
             self.progress.completed += 1
 
-            return UploadResult(file_path, True, media_key)
+            return UploadResult(
+                file_path,
+                True,
+                media_key,
+                status="uploaded",
+                reason="Uploaded (forced)",
+                verification="committed",
+            )
 
         except Exception as e:
             fp.status = "error"
             fp.message = str(e)
             self._emit("file_progress", fp)
             self.progress.failed += 1
-            return UploadResult(file_path, False, error=str(e))
+            return UploadResult(
+                file_path,
+                False,
+                error=str(e),
+                status="failed",
+                reason=str(e),
+                error_code=classify_error(e),
+            )
 
     def _hash_file(self, file_path: str) -> _HashedFile:
         """Phase 1: compute SHA-1 hash (CPU-bound). Runs in hash thread pool."""
@@ -300,20 +388,43 @@ class UploadManager:
         sha1_b64 = base64.b64encode(sha1).decode()
         return (file_path, sha1, sha1_b64)
 
+    @staticmethod
+    def _safe_remove_if_unchanged(
+        file_path: str, expected_size: int, expected_mtime_ns: int
+    ) -> tuple[bool, str]:
+        try:
+            cur = os.stat(file_path)
+        except OSError as e:
+            return False, f"Delete skipped (stat failed: {e})"
+        if cur.st_size != expected_size or cur.st_mtime_ns != expected_mtime_ns:
+            return False, "Kept: file changed during upload"
+        try:
+            os.remove(file_path)
+        except OSError as e:
+            return False, f"Delete failed: {e}"
+        return True, "Deleted after verification"
+
     def _upload_with_hash(self, hashed: _HashedFile) -> UploadResult:
         """Phase 2: upload a file that already has its hash computed. Runs in upload thread pool."""
         file_path, sha1, sha1_b64 = hashed
         if self._cancelled:
-            return UploadResult(file_path, False, error="Cancelled")
+            return UploadResult(
+                file_path,
+                False,
+                error="Cancelled",
+                status="cancelled",
+                reason="Cancelled",
+                error_code="CANCELLED",
+            )
 
         fp = self.progress.get(file_path)
         api = self._api
         assert api is not None
 
-        file_name = os.path.basename(file_path)
-        timestamp = int(os.path.getmtime(file_path))
-
         try:
+            file_name = os.path.basename(file_path)
+            orig_st = os.stat(file_path)
+            timestamp = int(orig_st.st_mtime)
 
             # Stage 2: Check
             if not self._force:
@@ -326,16 +437,26 @@ class UploadManager:
                     fp.message = "Already in library"
                     self._emit("file_progress", fp)
                     self.progress.skipped += 1
+                    deleted = False
+                    delete_reason = ""
                     if self._delete_after:
-                        try:
-                            os.remove(file_path)
-                        except OSError:
-                            pass
-                    return UploadResult(file_path, True, media_key)
+                        deleted, delete_reason = self._safe_remove_if_unchanged(
+                            file_path, orig_st.st_size, orig_st.st_mtime_ns
+                        )
+                    return UploadResult(
+                        file_path,
+                        True,
+                        media_key,
+                        status="skipped",
+                        reason="Already in library (exact SHA-1 match)",
+                        verification="sha1_match",
+                        deleted=deleted,
+                        delete_reason=delete_reason,
+                    )
 
             # Stage 3: Try resume from cache, or get new upload token
             cache = UploadCache()
-            file_size = os.path.getsize(file_path)
+            file_size = orig_st.st_size
             upload_id = None
             resume_offset = None
             commit_token = None
@@ -401,20 +522,37 @@ class UploadManager:
             self._emit("file_progress", fp)
             self.progress.completed += 1
 
+            deleted = False
+            delete_reason = ""
             if self._delete_after:
-                try:
-                    os.remove(file_path)
-                except OSError:
-                    pass
+                deleted, delete_reason = self._safe_remove_if_unchanged(
+                    file_path, orig_st.st_size, orig_st.st_mtime_ns
+                )
 
-            return UploadResult(file_path, True, media_key)
+            return UploadResult(
+                file_path,
+                True,
+                media_key,
+                status="uploaded",
+                reason="Uploaded",
+                verification="committed",
+                deleted=deleted,
+                delete_reason=delete_reason,
+            )
 
         except Exception as e:
             fp.status = "error"
             fp.message = str(e)
             self._emit("file_progress", fp)
             self.progress.failed += 1
-            return UploadResult(file_path, False, error=str(e))
+            return UploadResult(
+                file_path,
+                False,
+                error=str(e),
+                status="failed",
+                reason=str(e),
+                error_code=classify_error(e),
+            )
 
     def _handle_albums(self):
         if not self._album_name and not self._album_auto:
