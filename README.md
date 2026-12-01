@@ -1,6 +1,6 @@
-# gpic
+# gpic-desktop
 
-Command-line tool that pushes photos and videos to Google Photos. Python port of [gotohp](https://github.com/xob0t/gotohp) by [xob0t](https://github.com/xob0t) — the protocol work is his.
+Command-line tool (`gpic` CLI / Python package) that pushes photos and videos to Google Photos. Companion to [gpic-android](https://github.com/debakarr/gpic-android). Python port of [gotohp](https://github.com/xob0t/gotohp) by [xob0t](https://github.com/xob0t) — the protocol work is his.
 
 ## Features
 
