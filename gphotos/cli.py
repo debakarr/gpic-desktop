@@ -1426,7 +1426,7 @@ def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, del
         from gphotos.tui import run_tui
     except ImportError:
         click.echo(
-            "Textual is required for 'gpic tui'. Install it with: pip install 'gpic[tui]'",
+            "Textual is required for 'gpic tui'. Install it with: pip install 'gpic-desktop[tui]'",
             err=True,
         )
         ctx.exit(EXIT_USAGE_ERROR)

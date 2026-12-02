@@ -6,15 +6,16 @@ from pathlib import Path
 
 
 def get_package_version() -> str:
-    """Return the installed 'gpic' package version, with pyproject.toml fallback."""
-    try:
-        ver = importlib.metadata.version("gpic")
-        if ver:
-            return ver
-    except importlib.metadata.PackageNotFoundError:
-        pass
-    except Exception:
-        pass
+    """Return the installed 'gpic-desktop' package version, with pyproject.toml fallback."""
+    for dist_name in ("gpic-desktop", "gpic"):
+        try:
+            ver = importlib.metadata.version(dist_name)
+            if ver:
+                return ver
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        except Exception:
+            continue
 
     pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
     try:

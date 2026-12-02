@@ -1455,7 +1455,7 @@ def run_tui(
         import textual  # noqa: F401
     except ImportError:
         sys.stderr.write(
-            "Textual is required for 'gpic tui'. Install it with: pip install 'gpic[tui]'\n"
+            "Textual is required for 'gpic tui'. Install it with: pip install 'gpic-desktop[tui]'\n"
         )
         sys.stderr.flush()
         return 2

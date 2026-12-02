@@ -195,13 +195,13 @@ Requires Python 3.10+.
 
 ```bash
 # Install CLI with uv (recommended)
-uv tool install gpic
+uv tool install gpic-desktop
 
 # Or include the interactive Textual TUI
-uv tool install "gpic[tui]"
+uv tool install "gpic-desktop[tui]"
 
 # Or with pip
-pip install "gpic[tui]"
+pip install "gpic-desktop[tui]"
 ```
 
 ### Quick start
@@ -248,15 +248,15 @@ Prebuilt Python wheel (`.whl`) and source distribution (`.tar.gz`) archives are 
 Install directly from a downloaded release artifact:
 
 ```bash
-pip install gpic-0.3.0-py3-none-any.whl
+pip install gpic_desktop-0.3.0-py3-none-any.whl
 # or with TUI extras
-pip install "gpic-0.3.0-py3-none-any.whl[tui]"
+pip install "gpic_desktop-0.3.0-py3-none-any.whl[tui]"
 ```
 
 Build locally from source:
 
 ```bash
-uv build   # outputs dist/gpic-0.3.0-py3-none-any.whl and dist/gpic-0.3.0.tar.gz
+uv build   # outputs dist/gpic_desktop-0.3.0-py3-none-any.whl and dist/gpic_desktop-0.3.0.tar.gz
 ```
 
 ## Security and privacy

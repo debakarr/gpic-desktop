@@ -545,7 +545,7 @@ def test_cli_tui_missing_textual_prints_install_hint(
 
     res = runner.invoke(cli, ["tui"], env={"TERM": "xterm-256color"})
     assert res.exit_code == 2
-    assert "pip install 'gpic[tui]'" in res.stderr
+    assert "pip install 'gpic-desktop[tui]'" in res.stderr
 
 
 def test_tui_queue_ext_filter_and_history_last_run_fallback(tmp_path: Path):

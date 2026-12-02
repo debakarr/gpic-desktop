@@ -3,16 +3,36 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gpic"
+name = "gpic-desktop"
 version = "0.3.0"
 description = "Python tool to push pics and videos to Google Photos"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Debakar Roy" }]
 requires-python = ">=3.10"
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Graphics",
+]
 dependencies = [
     "click>=8.0",
     "httpx>=0.27",
     "protobuf>=5.0",
     "rich>=13.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/debakarr/gpic-desktop"
+Repository = "https://github.com/debakarr/gpic-desktop"
+Issues = "https://github.com/debakarr/gpic-desktop/issues"
 
 [project.scripts]
 gpic = "gphotos.cli:cli"
