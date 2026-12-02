@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="gpic-desktop icon">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="52%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="arrow" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#a7f3d0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#34d399" stop-opacity="0.22"/>
+      <stop offset="65%" stop-color="#6366f1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Rounded dark indigo/emerald badge -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#glow)"/>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="none" stroke="url(#ring)" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Subtle camera frame corners -->
+  <path d="M26 38 V30 C26 27.8 27.8 26 30 26 H38" fill="none" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M90 26 H98 C100.2 26 102 27.8 102 30 V38" fill="none" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M26 90 V98 C26 100.2 27.8 102 30 102 H38" fill="none" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M90 102 H98 C100.2 102 102 100.2 102 98 V90" fill="none" stroke="#94a3b8" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Outer lens ring -->
+  <circle cx="64" cy="64" r="34" fill="#0f172a" fill-opacity="0.55" stroke="url(#ring)" stroke-width="4.5"/>
+  <!-- Inner aperture dashed ring -->
+  <circle cx="64" cy="64" r="25" fill="none" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="1.8" stroke-dasharray="10 6"/>
+
+  <!-- Cloud arc + upload arrow glyph -->
+  <path d="M46 76 C41.5 76 38 72.6 38 68.3 C38 64.5 40.8 61.3 44.5 60.7 C46.1 53.5 52.5 48 60.2 48 C67.2 48 73.1 52.4 75.3 58.6 C76.1 58.4 77 58.3 77.9 58.3 C84.0 58.3 89 63.0 89 68.8 C89 72.9 85.8 76 81.5 76 Z"
+        fill="#34d399" fill-opacity="0.16" stroke="url(#ring)" stroke-width="2.4" stroke-linejoin="round"/>
+
+  <!-- Crisp upward upload arrow -->
+  <path d="M64 78 V52" fill="none" stroke="url(#arrow)" stroke-width="5.2" stroke-linecap="round"/>
+  <path d="M53.5 62.5 L64 51.5 L74.5 62.5" fill="none" stroke="url(#arrow)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Specular lens dot -->
+  <circle cx="96" cy="34" r="3.2" fill="#34d399"/>
+</svg>

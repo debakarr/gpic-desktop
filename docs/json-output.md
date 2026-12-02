@@ -207,6 +207,6 @@ Offline summary of active account, config/cache paths, last run, and resumable s
   "command": "version",
   "ok": true,
   "name": "gpic",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
 ```

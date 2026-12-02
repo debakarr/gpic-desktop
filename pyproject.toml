@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gpic"
-version = "0.2.0"
+version = "0.3.0"
 description = "Python tool to push pics and videos to Google Photos"
 requires-python = ">=3.10"
 dependencies = [

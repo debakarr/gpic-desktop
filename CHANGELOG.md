@@ -4,6 +4,15 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.3.0] - 2026-12-02
+
+### Added
+- **Redesigned Documentation & Real Captured Visuals**:
+  - Added custom vector project icon (`docs/images/gpic-icon.svg`) and real captured dark-theme CLI & Textual TUI SVG screenshots (`tui-hero.svg`, `tui-run.svg`, `cli-status-preflight.svg`, `cli-report.svg`, `cli-json.svg`).
+  - Rewrote `README.md` with feature showcase, automation command reference, exit-code matrix, installation/quick-start instructions, security overview, and companion `gpic-android` / `gpic-core` links.
+- **Release Packaging**:
+  - Published versioned `0.3.0` wheel (`.whl`) and source distribution (`.tar.gz`) release artifacts on GitHub Releases.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
