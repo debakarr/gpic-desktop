@@ -8,7 +8,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Optional, Sequence
 
 from gphotos.api import GooglePhotosAPI
@@ -185,6 +185,19 @@ class RunResult:
     errors: tuple[CoreError, ...] = ()
     album_results: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
+    @property
+    def error_code(self) -> str:
+        if self.cancelled:
+            return "cancelled"
+        if self.summary.failed == 0:
+            return ""
+        if (self.summary.uploaded + self.summary.skipped) > 0:
+            return "partial"
+        failed_codes = [r.error_code for r in self.results if r.status == "failed" and r.error_code]
+        if failed_codes and len(set(failed_codes)) == 1:
+            return failed_codes[0]
+        return "network"
+
 
 class CancelToken:
     """Thread-safe cancellation token shared between core operations and front ends."""
@@ -247,6 +260,32 @@ def _normalize_extensions(extensions: Optional[Sequence[str] | set[str]]) -> set
             cleaned = f".{cleaned}"
         normalized.add(cleaned)
     return normalized
+
+
+def _pure_path(path: str) -> PurePosixPath | PureWindowsPath:
+    if "\\" in path or (len(path) >= 2 and path[1] == ":" and path[0].isalpha()):
+        return PureWindowsPath(path)
+    return PurePosixPath(path)
+
+
+def normalize_extension(path: str) -> str:
+    """Return lowercase extension (including leading dot) for POSIX or Windows paths."""
+    return _pure_path(path).suffix.lower()
+
+
+def is_supported_path(
+    path: str,
+    extensions: Optional[Sequence[str] | set[str]] = None,
+) -> bool:
+    """Return True if path has a supported media extension (case-insensitive, cross-platform)."""
+    ext = normalize_extension(path)
+    return bool(ext) and ext in _normalize_extensions(extensions)
+
+
+def auto_album_for_path(path: str) -> str:
+    """Derive AUTO album name from parent directory, falling back to 'Uploads' at root."""
+    parent_name = _pure_path(path).parent.name
+    return parent_name or "Uploads"
 
 
 def scan(
@@ -577,7 +616,7 @@ def plan(
     planned_files: list[PlannedFile] = []
     for sf in scanned:
         if album_mode == "auto":
-            target_album = os.path.basename(os.path.dirname(sf.path)) or "Uploads"
+            target_album = auto_album_for_path(sf.path)
         elif album_mode == "single":
             target_album = album_name
         else:
@@ -708,7 +747,7 @@ def _to_file_result(
     if status == "failed" and not error_code:
         error_code = classify_error(ur.error or reason or "failed")
     elif status == "cancelled" and not error_code:
-        error_code = "CANCELLED"
+        error_code = "cancelled"
 
     deleted, delete_reason, error_code = _apply_safe_delete(
         planned=planned,
@@ -722,10 +761,18 @@ def _to_file_result(
 
     if status == "failed":
         err = CoreError(
-            code=error_code or "UPLOAD_FAILED",
+            code=error_code or "network",
             message=ur.error or reason or "Upload failed",
             path=planned.path,
-            recoverable=error_code in {"NETWORK_TIMEOUT", "NETWORK_ERROR", "RATE_LIMITED"},
+            recoverable=error_code
+            in {
+                "network",
+                "rate_limited",
+                "upload_expired",
+                "NETWORK_TIMEOUT",
+                "NETWORK_ERROR",
+                "RATE_LIMITED",
+            },
         )
         errors.append(err)
         _notify(observer, err)
@@ -790,7 +837,7 @@ def run(
                     if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED
                     else ""
                 ),
-                error_code="CANCELLED",
+                error_code="cancelled",
                 error="Cancelled",
             )
             for pf in upload_plan.files
@@ -924,7 +971,7 @@ def run(
                         if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED
                         else ""
                     ),
-                    error_code="CANCELLED",
+                    error_code="cancelled",
                     error="Cancelled",
                 )
             elif stub_done:
@@ -952,11 +999,11 @@ def run(
                         if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED
                         else ""
                     ),
-                    error_code="UPLOAD_FAILED",
+                    error_code="network",
                     error="Upload did not complete",
                 )
                 err = CoreError(
-                    code="UPLOAD_FAILED",
+                    code="network",
                     message="Upload did not complete",
                     path=pf.path,
                 )

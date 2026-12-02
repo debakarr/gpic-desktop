@@ -1,13 +1,16 @@
 syntax = "proto3";
 package gphotos;
+option java_package = "gphotos";
+option java_outer_classname = "CommitUploadOuterClass";
+option java_multiple_files = false;
 
 message CommitUpload {
   message Field1Type {
-    message Field1Type {
+    message InnerField1Type {
       int64 field1 = 1;
       bytes field2 = 2;
     }
-    Field1Type field1 = 1;
+    InnerField1Type field1 = 1;
     string file_name = 2;
     bytes sha1_hash = 3;
     message Field4Type {
@@ -19,7 +22,8 @@ message CommitUpload {
     int64 field10 = 10;
     int64 field17 = 17;
   }
-  Field1Type field1 = 1;
+  // Repeated: one request can commit many uploads (replies come back in the same order).
+  repeated Field1Type field1 = 1;
   message Field2Type {
     string model = 3;
     string make = 4;

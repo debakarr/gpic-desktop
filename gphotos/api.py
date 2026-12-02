@@ -5,13 +5,20 @@ import hashlib
 import logging
 import os
 import time
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import httpx
 from google.protobuf import message as proto_message
 
 from .auth import AuthManager
-from .retry import RetryConfig, calculate_backoff, should_retry
+from .retry import (
+    ProtocolError,
+    RetryConfig,
+    calculate_backoff,
+    classify_http_error,
+    rate_limit_delay,
+    should_retry,
+)
 
 from .AddMediaToAlbum_pb2 import AddMediaToAlbum
 from .CommitToken_pb2 import CommitToken
@@ -90,6 +97,7 @@ class GooglePhotosAPI:
             headers.update(extra_headers)
 
         last_error: Optional[Exception] = None
+        quota_hits = 0
         for attempt in range(self._retry_config.max_retries + 1):
             try:
                 resp = self._client.post(url, content=data, headers=headers)
@@ -97,18 +105,48 @@ class GooglePhotosAPI:
                 return resp
             except (httpx.RequestError, httpx.TimeoutException, httpx.HTTPStatusError) as e:
                 last_error = e
-                if isinstance(e, httpx.HTTPStatusError) and not should_retry(
-                    e.response.status_code
-                ):
-                    raise
-                if attempt < self._retry_config.max_retries:
+                if isinstance(e, httpx.HTTPStatusError):
+                    status = e.response.status_code
+                    body_text = e.response.text
+                    if not should_retry(status):
+                        raise ProtocolError(
+                            classify_http_error(status, body_text),
+                            f"HTTP {status}: {body_text[:500]}",
+                            status_code=status,
+                            retryable=False,
+                        ) from e
+                    if attempt < self._retry_config.max_retries:
+                        if status == 429:
+                            quota_hits += 1
+                            delay = rate_limit_delay(
+                                quota_hits, e.response.headers.get("Retry-After")
+                            )
+                        else:
+                            delay = calculate_backoff(attempt, self._retry_config)
+                        log.info(
+                            f"Retrying in {delay:.1f}s (attempt {attempt+2}/{self._retry_config.max_retries+1})"
+                        )
+                        time.sleep(delay)
+                elif attempt < self._retry_config.max_retries:
                     delay = calculate_backoff(attempt, self._retry_config)
-                    log.info(f"Retrying in {delay:.1f}s (attempt {attempt+2}/{self._retry_config.max_retries+1})")
+                    log.info(
+                        f"Retrying in {delay:.1f}s (attempt {attempt+2}/{self._retry_config.max_retries+1})"
+                    )
                     time.sleep(delay)
 
-        raise RuntimeError(
-            f"Request failed after {self._retry_config.max_retries + 1} attempts: {last_error}"
-        )
+        if isinstance(last_error, httpx.HTTPStatusError):
+            status = last_error.response.status_code
+            raise ProtocolError(
+                classify_http_error(status, last_error.response.text),
+                f"Request failed after {self._retry_config.max_retries + 1} attempts: {last_error}",
+                status_code=status,
+                retryable=should_retry(status),
+            ) from last_error
+        raise ProtocolError(
+            "network",
+            f"Request failed after {self._retry_config.max_retries + 1} attempts: {last_error}",
+            retryable=True,
+        ) from last_error
 
     def get_upload_token(self, sha1_b64: str, file_size: int) -> str:
         msg = GetUploadToken(
@@ -164,9 +202,10 @@ class GooglePhotosAPI:
         )
 
         last_error: Optional[Exception] = None
+        quota_hits = 0
         for attempt in range(self._retry_config.max_retries + 1):
             if self._cancelled:
-                raise RuntimeError("Upload cancelled")
+                raise ProtocolError("cancelled", "Upload cancelled")
             try:
                 return self._do_upload_attempt(
                     file_path, upload_url, file_size, on_progress, attempt,
@@ -174,23 +213,51 @@ class GooglePhotosAPI:
                 )
             except (httpx.RequestError, httpx.TimeoutException, httpx.HTTPStatusError) as e:
                 last_error = e
-                if isinstance(e, httpx.HTTPStatusError) and not should_retry(e.response.status_code):
-                    raise
-                if attempt < self._retry_config.max_retries:
+                if isinstance(e, httpx.HTTPStatusError):
+                    status = e.response.status_code
+                    body_text = e.response.text
+                    if not should_retry(status):
+                        raise ProtocolError(
+                            classify_http_error(status, body_text),
+                            f"Upload rejected ({status}): {body_text[:500]}",
+                            status_code=status,
+                            retryable=False,
+                        ) from e
+                    if attempt < self._retry_config.max_retries:
+                        if status == 429:
+                            quota_hits += 1
+                            delay = rate_limit_delay(
+                                quota_hits, e.response.headers.get("Retry-After")
+                            )
+                        else:
+                            delay = calculate_backoff(attempt, self._retry_config)
+                        log.info(f"Upload retry in {delay:.1f}s (attempt {attempt+2})")
+                        time.sleep(delay)
+                elif attempt < self._retry_config.max_retries:
                     delay = calculate_backoff(attempt, self._retry_config)
                     log.info(f"Upload retry in {delay:.1f}s (attempt {attempt+2})")
                     time.sleep(delay)
 
-        raise RuntimeError(
-            f"Upload failed after {self._retry_config.max_retries + 1} attempts: {last_error}"
-        )
+        if isinstance(last_error, httpx.HTTPStatusError):
+            status = last_error.response.status_code
+            raise ProtocolError(
+                classify_http_error(status, last_error.response.text),
+                f"Upload failed after {self._retry_config.max_retries + 1} attempts: {last_error}",
+                status_code=status,
+                retryable=should_retry(status),
+            ) from last_error
+        raise ProtocolError(
+            "network",
+            f"Upload failed after {self._retry_config.max_retries + 1} attempts: {last_error}",
+            retryable=True,
+        ) from last_error
 
     def try_resume_session(
         self, upload_id: str, file_size: int
     ) -> tuple[Optional[int], Optional[CommitToken]]:
         """Check if a previous upload session can be resumed.
         
-        Returns (offset, None) to resume from offset, or (None, token) if already complete,
+        Returns (next_byte, None) to resume from next_byte, or (None, token) if already complete,
         or (None, None) if session expired.
         """
         upload_url = (
@@ -200,10 +267,10 @@ class GooglePhotosAPI:
         return self._try_resume(upload_url, file_size)
 
     def _try_resume(self, upload_url: str, file_size: int) -> tuple[Optional[int], Optional[CommitToken]]:
-        """Query upload status. Returns (resume_from_byte, commit_token).
+        """Query upload status. Returns (next_byte, commit_token).
         
-        - (None, None): No existing session, upload from scratch
-        - (offset, None): Resume from offset+1
+        - (None, None): No existing session (expired/404/410), upload from scratch
+        - (next_byte, None): Resume from next_byte (last_inclusive + 1, or 0 if Range absent)
         - (None, token): Upload already complete
         """
         try:
@@ -228,7 +295,7 @@ class GooglePhotosAPI:
                     last_byte = int(parts[1]) if len(parts) > 1 and parts[1] else None
                     if last_byte is not None:
                         log.info(f"Resumable: bytes 0-{last_byte} received")
-                        return (last_byte, None)
+                        return (last_byte + 1, None)
                 return (0, None)
             return (None, None)
         except Exception:
@@ -255,7 +322,7 @@ class GooglePhotosAPI:
                 log.info(f"Upload already complete, using existing session")
                 return existing_token
             if resume_byte is not None:
-                start_byte = resume_byte + 1
+                start_byte = resume_byte
 
         # Stream the file, optionally computing SHA1 on the fly
         sha1_hasher = hashlib.sha1() if compute_hash else None
@@ -267,7 +334,7 @@ class GooglePhotosAPI:
                     f.seek(start_byte)
                 while True:
                     if self._cancelled:
-                        raise RuntimeError("Upload cancelled")
+                        raise ProtocolError("cancelled", "Upload cancelled")
                     chunk = f.read(256 * 1024)
                     if not chunk:
                         break
@@ -293,10 +360,16 @@ class GooglePhotosAPI:
             headers=headers,
         )
         if resp.status_code >= 400:
+            if should_retry(resp.status_code):
+                resp.raise_for_status()
             body = resp.content[:500]
+            body_text = body.decode(errors="replace")
             log.error(f"Upload failed ({resp.status_code}): {body}")
-            raise RuntimeError(
-                f"Upload rejected ({resp.status_code}): {body.decode(errors='replace')}"
+            raise ProtocolError(
+                classify_http_error(resp.status_code, body_text),
+                f"Upload rejected ({resp.status_code}): {body_text}",
+                status_code=resp.status_code,
+                retryable=False,
             )
 
         # If computing hash on the fly, store the result
@@ -307,16 +380,40 @@ class GooglePhotosAPI:
         token.ParseFromString(resp.content)
         return token
 
-    def commit_upload(
+    @staticmethod
+    def parse_commit_upload_response(
+        data: bytes, expected_count: int
+    ) -> list[Optional[str]]:
+        """Parse a CommitUploadResponse into positional media keys (None if empty/rejected)."""
+        if expected_count <= 0:
+            return []
+        if not data:
+            raise ProtocolError("no_media_key", "Upload rejected: empty commit response")
+        response = CommitUploadResponse()
+        try:
+            response.ParseFromString(data)
+        except proto_message.DecodeError as e:
+            raise ProtocolError(
+                "no_media_key", f"Upload rejected: invalid commit response ({e})"
+            ) from e
+        if len(response.field1) != expected_count:
+            raise ProtocolError(
+                "no_media_key",
+                f"Upload rejected: expected {expected_count} commit item(s), got {len(response.field1)}",
+            )
+        return [(item.field3.media_key or None) for item in response.field1]
+
+    def commit_uploads(
         self,
-        commit_token: CommitToken,
-        file_name: str,
-        sha1_hash: bytes,
-        timestamp: int,
-    ) -> str:
-        msg = CommitUpload(
-            field1=CommitUpload.Field1Type(
-                field1=CommitUpload.Field1Type.Field1Type(
+        items: Sequence[tuple[CommitToken, str, bytes, int]],
+    ) -> list[Optional[str]]:
+        """Commit 1..20 uploaded items in a single CommitUpload request."""
+        if not items:
+            return []
+        quality = 1 if self._model == "Pixel 2" else 3
+        proto_items = [
+            CommitUpload.Field1Type(
+                field1=CommitUpload.Field1Type.InnerField1Type(
                     field1=commit_token.field1,
                     field2=commit_token.field2,
                 ),
@@ -326,9 +423,13 @@ class GooglePhotosAPI:
                     file_last_modified_timestamp=timestamp,
                     field2=46000000,
                 ),
-                quality=3,
+                quality=quality,
                 field10=1,
-            ),
+            )
+            for commit_token, file_name, sha1_hash, timestamp in items
+        ]
+        msg = CommitUpload(
+            field1=proto_items,
             field2=CommitUpload.Field2Type(
                 model=self._model,
                 make=self._make,
@@ -336,9 +437,6 @@ class GooglePhotosAPI:
             ),
             field3=b"\x01\x03",
         )
-        if self._model == "Pixel 2":
-            msg.field1.quality = 1
-
         data = msg.SerializeToString()
         resp = self._post_proto_raw(
             "https://photosdata-pa.googleapis.com/6439526531001121323/16538846908252377752",
@@ -348,18 +446,55 @@ class GooglePhotosAPI:
                 "x-goog-ext-174067345-bin": "CgIIAg==",
             },
         )
-        response = CommitUploadResponse()
-        response.ParseFromString(resp.content)
-        media_key = response.field1.field3.media_key
+        return self.parse_commit_upload_response(resp.content, expected_count=len(items))
+
+    def commit_upload(
+        self,
+        commit_token: CommitToken,
+        file_name: str,
+        sha1_hash: bytes,
+        timestamp: int,
+    ) -> str:
+        keys = self.commit_uploads([(commit_token, file_name, sha1_hash, timestamp)])
+        media_key = keys[0] if keys else None
         if not media_key:
-            raise RuntimeError("Upload rejected: no media key returned")
+            raise ProtocolError("no_media_key", "Upload rejected: no media key returned")
         return media_key
 
-    def find_media_by_hash(self, sha1_hash: bytes) -> str:
+    @staticmethod
+    def parse_remote_matches(data: bytes) -> dict[bytes, str]:
+        """Parse a RemoteMatches protobuf into {sha1_bytes: media_key}.
+
+        Best-effort dedup invariant: malformed or empty replies return {}.
+        """
+        if not data:
+            return {}
+        response = RemoteMatches()
+        try:
+            response.ParseFromString(data)
+        except proto_message.DecodeError:
+            log.warning("Malformed RemoteMatches payload; treating as no duplicate match")
+            return {}
+        matches: dict[bytes, str] = {}
+        if response.HasField("field1"):
+            for item in response.field1.field2:
+                sha1 = item.field1.sha1_hash
+                media_key = item.field2.media_key
+                if sha1 and media_key:
+                    matches[sha1] = media_key
+        return matches
+
+    def find_media_by_hashes(self, sha1_hashes: Sequence[bytes]) -> dict[bytes, str]:
+        """Check up to 100 SHA-1 digests against Google Photos in one HashCheck RPC."""
+        if not sha1_hashes:
+            return {}
         msg = HashCheck(
             field1=HashCheck.Field1Type(
-                field1=HashCheck.Field1Type.Field1Type(sha1_hash=sha1_hash),
-                field2=HashCheck.Field1Type.Field2Type(),
+                field1=[
+                    HashCheck.Field1Type.InnerField1Type(sha1_hash=h)
+                    for h in sha1_hashes
+                ],
+                field2=HashCheck.Field1Type.InnerField2Type(),
             )
         )
         data = msg.SerializeToString()
@@ -367,9 +502,10 @@ class GooglePhotosAPI:
             "https://photosdata-pa.googleapis.com/6439526531001121323/5084965799730810217",
             data,
         )
-        response = RemoteMatches()
-        response.ParseFromString(resp.content)
-        return response.field1.field2.field2.media_key if response.field1 else ""
+        return self.parse_remote_matches(resp.content)
+
+    def find_media_by_hash(self, sha1_hash: bytes) -> str:
+        return self.find_media_by_hashes([sha1_hash]).get(sha1_hash, "")
 
     def create_album(self, album_name: str, media_keys: list[str]) -> str:
         proto_keys = [
@@ -401,7 +537,10 @@ class GooglePhotosAPI:
         )
         response = CreateAlbumResponse()
         response.ParseFromString(resp.content)
-        return response.field1.album_media_key
+        album_key = response.field1.album_media_key
+        if not album_key:
+            raise ProtocolError("no_media_key", "CreateAlbum returned empty album_media_key")
+        return album_key
 
     def add_media_to_album(self, album_media_key: str, media_keys: list[str]):
         msg = AddMediaToAlbum(

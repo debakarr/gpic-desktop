@@ -1,5 +1,7 @@
 syntax = "proto3";
 package gphotos;
+option java_package = "gphotos";
+option java_outer_classname = "CreateAlbumResponseOuterClass";
 
 message CreateAlbumResponse {
   message Field1Type {

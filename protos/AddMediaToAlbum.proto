@@ -1,5 +1,7 @@
 syntax = "proto3";
 package gphotos;
+option java_package = "gphotos";
+option java_outer_classname = "AddMediaToAlbumOuterClass";
 
 message AddMediaToAlbum {
   repeated string media_keys = 1;

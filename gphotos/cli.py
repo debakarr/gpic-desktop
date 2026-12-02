@@ -851,7 +851,9 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
         )
 
     failed_results = [r for r in run_result.results if r.status == "failed"]
-    if failed_results and all(r.error_code == "AUTH_ERROR" for r in failed_results):
+    if failed_results and all(
+        r.error_code in {"auth_invalid", "auth_scope", "AUTH_ERROR"} for r in failed_results
+    ):
         return (
             EXIT_CRED_ERROR,
             {

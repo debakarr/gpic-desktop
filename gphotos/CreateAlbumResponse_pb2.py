@@ -24,13 +24,14 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19\x43reateAlbumResponse.proto\x12\x07gphotos\"\x85\x01\n\x13\x43reateAlbumResponse\x12\x37\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\'.gphotos.CreateAlbumResponse.Field1Type\x12\x0e\n\x06\x66ield2\x18\x02 \x03(\t\x1a%\n\nField1Type\x12\x17\n\x0f\x61lbum_media_key\x18\x01 \x01(\tb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x19\x43reateAlbumResponse.proto\x12\x07gphotos\"\x85\x01\n\x13\x43reateAlbumResponse\x12\x37\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\'.gphotos.CreateAlbumResponse.Field1Type\x12\x0e\n\x06\x66ield2\x18\x02 \x03(\t\x1a%\n\nField1Type\x12\x17\n\x0f\x61lbum_media_key\x18\x01 \x01(\tB(\n\x07gphotosB\x1d\x43reateAlbumResponseOuterClassb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'CreateAlbumResponse_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  DESCRIPTOR._loaded_options = None
+  _globals['DESCRIPTOR']._loaded_options = None
+  _globals['DESCRIPTOR']._serialized_options = b'\n\007gphotosB\035CreateAlbumResponseOuterClass'
   _globals['_CREATEALBUMRESPONSE']._serialized_start=39
   _globals['_CREATEALBUMRESPONSE']._serialized_end=172
   _globals['_CREATEALBUMRESPONSE_FIELD1TYPE']._serialized_start=135

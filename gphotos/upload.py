@@ -10,6 +10,7 @@ from typing import Callable, Optional, Set
 from gphotos.api import GooglePhotosAPI
 from gphotos.config import Credential
 from gphotos.progress import FileProgress, ProgressTracker
+from gphotos.retry import ERROR_CODES, ProtocolError, classify_http_error
 from gphotos.upload_cache import UploadCache
 
 
@@ -17,23 +18,61 @@ _HashedFile = tuple[str, bytes, str]  # file_path, sha1_bytes, sha1_b64
 
 
 def classify_error(err: Exception | str) -> str:
-    """Map an exception or error message to a stable error code."""
+    """Map an exception or error message to a canonical gpic-core error code."""
+    code = getattr(err, "code", "")
+    if isinstance(code, str) and code in ERROR_CODES:
+        return code
+
+    if isinstance(err, ProtocolError):
+        return err.code
+
+    resp = getattr(err, "response", None)
+    status_code = getattr(resp, "status_code", None)
+    if isinstance(status_code, int):
+        body = ""
+        try:
+            body = resp.text
+        except Exception:
+            pass
+        return classify_http_error(status_code, body)
+
     msg = str(err).lower()
     if "cancelled" in msg or "canceled" in msg:
-        return "CANCELLED"
-    if isinstance(err, OSError):
-        return "IO_ERROR"
-    if "timed out" in msg or "timeout" in msg:
-        return "NETWORK_TIMEOUT"
+        return "cancelled"
     if "429" in msg or "rate" in msg or "too many requests" in msg:
-        return "RATE_LIMITED"
-    if "401" in msg or "403" in msg or "auth" in msg or "unregistered" in msg:
-        return "AUTH_ERROR"
-    if "rejected" in msg or "no media key" in msg:
-        return "UPLOAD_REJECTED"
-    if "connect" in msg or "network" in msg or "dns" in msg or "ssl" in msg:
-        return "NETWORK_ERROR"
-    return "UPLOAD_FAILED"
+        return "rate_limited"
+    if "upload_expired" in msg or "session expired" in msg:
+        return "upload_expired"
+    if "no media key" in msg or "no_media_key" in msg or "empty media key" in msg:
+        return "no_media_key"
+    if "userinfo.profile" in msg or "photos.native" in msg or "403" in msg or "forbidden" in msg:
+        return "auth_scope"
+    if (
+        "unregistered_on_api_console" in msg
+        or "401" in msg
+        or "unauthorized" in msg
+        or "auth" in msg
+        or "missing required field" in msg
+    ):
+        return "auth_invalid"
+    if "rejected" in msg or "400" in msg or "415" in msg or "422" in msg:
+        return "media_rejected"
+    if (
+        "500" in msg
+        or "502" in msg
+        or "503" in msg
+        or "504" in msg
+        or "timed out" in msg
+        or "timeout" in msg
+        or "connect" in msg
+        or "network" in msg
+        or "dns" in msg
+        or "ssl" in msg
+    ):
+        return "network"
+    if isinstance(err, OSError):
+        return "network"
+    return "network"
 
 
 class UploadResult:
@@ -305,7 +344,7 @@ class UploadManager:
                 error="Cancelled",
                 status="cancelled",
                 reason="Cancelled",
-                error_code="CANCELLED",
+                error_code="cancelled",
             )
 
         fp = self.progress.get(file_path)
@@ -414,7 +453,7 @@ class UploadManager:
                 error="Cancelled",
                 status="cancelled",
                 reason="Cancelled",
-                error_code="CANCELLED",
+                error_code="cancelled",
             )
 
         fp = self.progress.get(file_path)

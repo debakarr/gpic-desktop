@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this file.
+
+This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
+
+## [0.2.0] - 2026-12-02
+
+### Added
+- **Shared Protocol Contract (`gpic-core@core-v1`)**:
+  - Pinned `core.version` to `core-v1`, synced canonical `protos/*.proto`, `contract/spec/PROTOCOL.md`, and 7 language-neutral JSON conformance fixtures in `contract/fixtures/`.
+  - Added `docs/architecture/0001-shared-core-strategy.md` (ADR documenting Option C contract-only sharing, naming, versioning, CI, and private/public mirror trade-offs).
+  - Added `scripts/check_core_sync.py` to verify byte-for-byte parity with `debakarr/gpic-core@core-v1` (local checkout or GitHub tag archive).
+  - Added `tests/test_conformance.py` executing all `contract/fixtures/*.json` fixtures against `gphotos` without Click/Rich dependencies.
+  - Added `.github/workflows/ci.yml` running core-only tests (without Click/Rich), full `pytest`, core sync verification, and `uv build` wheel packaging.
+- **Public Core Library API (`gphotos.core`)**:
+  - Presentation-free `scan()`, `plan()`, `run()`, typed events (`ScanProgress`, `FileProgress`, `FileResult`, `BatchSummary`, `CoreError`), `CancelToken`, and explicit `DeletePolicy` (`KEEP` / `DELETE_VERIFIED`).
+  - Batched `find_media_by_hashes()` and `commit_uploads()` methods on `GooglePhotosAPI` aligned with regenerated `repeated` protobuf schemas.
+  - Canonical 9-code error taxonomy (`auth_invalid`, `auth_scope`, `rate_limited`, `upload_expired`, `media_rejected`, `no_media_key`, `network`, `cancelled`, `partial`) and HTTP 429 `Retry-After` / `[10, 20, 40, 60]`s backoff handling.
+- **CLI & Scripting UX**:
+  - Added `gpic status`, `gpic config show|get|set`, `gpic upload --dry-run`, preflight summaries, and safe `--delete` verification.
+  - Added script-friendly `--json`, `--json-lines`, `--log-file`, `--quiet`, `--no-color`, secret redaction, and standardized exit codes (`0`, `2`, `3`, `4`, `5`, `6`, `130`).
+- **Interactive TUI (`gpic[tui]`)**:
+  - Added optional Textual TUI (`gpic tui`) built directly on `gphotos.core` with queue, plan, live upload progress, accounts, and run history.
+- **Credential Hardening**:
+  - Hidden-input default prompt, `--stdin` piping, strict `photos.native` validation (rejecting `userinfo.profile`), exact case-insensitive account matching, and secret-free output.
+
+### Deprecation Policy
+- Public APIs in `gphotos.core` and JSON output schemas (`schema_version: 1`) remain backwards-compatible within a `0.x` minor series or `1.x` major series.
+- Deprecated flags, error aliases, or functions are documented in this changelog at least one minor release before removal.
+- Breaking protocol changes in `gpic-core` increment `core-vN` and are adopted explicitly via a `core.version` bump.

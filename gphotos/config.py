@@ -91,6 +91,14 @@ def parse_auth_params(auth_string: str) -> dict[str, str]:
     }
 
 
+class AuthValidationError(ValueError):
+    """Validation failure for an auth string with a canonical gpic-core error code."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def validate_auth_string(auth_string: str) -> dict[str, str]:
     """Validate an Android Google Photos auth string and return parsed fields.
 
@@ -98,11 +106,11 @@ def validate_auth_string(auth_string: str) -> dict[str, str]:
     """
     cleaned = (auth_string or "").strip()
     if not cleaned:
-        raise ValueError("Auth string is empty or truncated.")
+        raise AuthValidationError("auth_invalid", "Auth string is empty or truncated.")
 
     params = parse_auth_params(cleaned)
     if not params:
-        raise ValueError("Auth string is empty or invalid.")
+        raise AuthValidationError("auth_invalid", "Auth string is empty or invalid.")
 
     android_id = params.get("androidId") or params.get("android_id", "")
     email = params.get("Email", "")
@@ -119,19 +127,22 @@ def validate_auth_string(auth_string: str) -> dict[str, str]:
     if not service:
         missing.append("service")
     if missing:
-        raise ValueError(
-            f"Invalid or truncated auth string; missing required field(s): {', '.join(missing)}"
+        raise AuthValidationError(
+            "auth_invalid",
+            f"Invalid or truncated auth string; missing required field(s): {', '.join(missing)}",
         )
 
     if "userinfo.profile" in service:
-        raise ValueError(
+        raise AuthValidationError(
+            "auth_scope",
             "Rejected 'userinfo.profile' service; Google Photos upload requires a "
-            "'photos.native' service. Capture the right line with: adb logcat | grep photos.native"
+            "'photos.native' service. Capture the right line with: adb logcat | grep photos.native",
         )
     if "photos.native" not in service:
-        raise ValueError(
+        raise AuthValidationError(
+            "auth_scope",
             f"Unsupported service '{service}'; expected a 'photos.native' service. "
-            "Capture the right line with: adb logcat | grep photos.native"
+            "Capture the right line with: adb logcat | grep photos.native",
         )
 
     return params

@@ -24,19 +24,20 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0fHashCheck.proto\x12\x07gphotos\"\xec\x01\n\tHashCheck\x12-\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\x1d.gphotos.HashCheck.Field1Type\x1a\xaf\x01\n\nField1Type\x12\x38\n\x06\x66ield1\x18\x01 \x01(\x0b\x32(.gphotos.HashCheck.Field1Type.Field1Type\x12\x38\n\x06\x66ield2\x18\x02 \x01(\x0b\x32(.gphotos.HashCheck.Field1Type.Field2Type\x1a\x1f\n\nField1Type\x12\x11\n\tsha1_hash\x18\x01 \x01(\x0c\x1a\x0c\n\nField2Typeb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0fHashCheck.proto\x12\x07gphotos\"\x80\x02\n\tHashCheck\x12-\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\x1d.gphotos.HashCheck.Field1Type\x1a\xc3\x01\n\nField1Type\x12=\n\x06\x66ield1\x18\x01 \x03(\x0b\x32-.gphotos.HashCheck.Field1Type.InnerField1Type\x12=\n\x06\x66ield2\x18\x02 \x01(\x0b\x32-.gphotos.HashCheck.Field1Type.InnerField2Type\x1a$\n\x0fInnerField1Type\x12\x11\n\tsha1_hash\x18\x01 \x01(\x0c\x1a\x11\n\x0fInnerField2TypeB\x1e\n\x07gphotosB\x13HashCheckOuterClassb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'HashCheck_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  DESCRIPTOR._loaded_options = None
+  _globals['DESCRIPTOR']._loaded_options = None
+  _globals['DESCRIPTOR']._serialized_options = b'\n\007gphotosB\023HashCheckOuterClass'
   _globals['_HASHCHECK']._serialized_start=29
-  _globals['_HASHCHECK']._serialized_end=265
+  _globals['_HASHCHECK']._serialized_end=285
   _globals['_HASHCHECK_FIELD1TYPE']._serialized_start=90
-  _globals['_HASHCHECK_FIELD1TYPE']._serialized_end=265
-  _globals['_HASHCHECK_FIELD1TYPE_FIELD1TYPE']._serialized_start=220
-  _globals['_HASHCHECK_FIELD1TYPE_FIELD1TYPE']._serialized_end=251
-  _globals['_HASHCHECK_FIELD1TYPE_FIELD2TYPE']._serialized_start=253
-  _globals['_HASHCHECK_FIELD1TYPE_FIELD2TYPE']._serialized_end=265
+  _globals['_HASHCHECK_FIELD1TYPE']._serialized_end=285
+  _globals['_HASHCHECK_FIELD1TYPE_INNERFIELD1TYPE']._serialized_start=230
+  _globals['_HASHCHECK_FIELD1TYPE_INNERFIELD1TYPE']._serialized_end=266
+  _globals['_HASHCHECK_FIELD1TYPE_INNERFIELD2TYPE']._serialized_start=268
+  _globals['_HASHCHECK_FIELD1TYPE_INNERFIELD2TYPE']._serialized_end=285
 # @@protoc_insertion_point(module_scope)

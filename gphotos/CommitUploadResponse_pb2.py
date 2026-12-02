@@ -24,21 +24,22 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1a\x43ommitUploadResponse.proto\x12\x07gphotos\"\xab\x03\n\x14\x43ommitUploadResponse\x12\x38\n\x06\x66ield1\x18\x01 \x01(\x0b\x32(.gphotos.CommitUploadResponse.Field1Type\x1a\xd8\x02\n\nField1Type\x12\x43\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\x33.gphotos.CommitUploadResponse.Field1Type.Field1Type\x12\x0e\n\x06\x66ield2\x18\x02 \x01(\x03\x12\x43\n\x06\x66ield3\x18\x03 \x01(\x0b\x32\x33.gphotos.CommitUploadResponse.Field1Type.Field3Type\x12\x43\n\x06\x66ield5\x18\x05 \x01(\x0b\x32\x33.gphotos.CommitUploadResponse.Field1Type.Field5Type\x1a,\n\nField1Type\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\x03\x12\x0e\n\x06\x66ield2\x18\x02 \x01(\x0c\x1a\x1f\n\nField3Type\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x1a\x1c\n\nField5Type\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\x03\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1a\x43ommitUploadResponse.proto\x12\x07gphotos\"\xb5\x03\n\x14\x43ommitUploadResponse\x12\x38\n\x06\x66ield1\x18\x01 \x03(\x0b\x32(.gphotos.CommitUploadResponse.Field1Type\x1a\xe2\x02\n\nField1Type\x12H\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\x38.gphotos.CommitUploadResponse.Field1Type.InnerField1Type\x12\x0e\n\x06\x66ield2\x18\x02 \x01(\x03\x12\x43\n\x06\x66ield3\x18\x03 \x01(\x0b\x32\x33.gphotos.CommitUploadResponse.Field1Type.Field3Type\x12\x43\n\x06\x66ield5\x18\x05 \x01(\x0b\x32\x33.gphotos.CommitUploadResponse.Field1Type.Field5Type\x1a\x31\n\x0fInnerField1Type\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\x03\x12\x0e\n\x06\x66ield2\x18\x02 \x01(\x0c\x1a\x1f\n\nField3Type\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x1a\x1c\n\nField5Type\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\x03\x42)\n\x07gphotosB\x1e\x43ommitUploadResponseOuterClassb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'CommitUploadResponse_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  DESCRIPTOR._loaded_options = None
+  _globals['DESCRIPTOR']._loaded_options = None
+  _globals['DESCRIPTOR']._serialized_options = b'\n\007gphotosB\036CommitUploadResponseOuterClass'
   _globals['_COMMITUPLOADRESPONSE']._serialized_start=40
-  _globals['_COMMITUPLOADRESPONSE']._serialized_end=467
+  _globals['_COMMITUPLOADRESPONSE']._serialized_end=477
   _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE']._serialized_start=123
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE']._serialized_end=467
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD1TYPE']._serialized_start=360
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD1TYPE']._serialized_end=404
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD3TYPE']._serialized_start=406
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD3TYPE']._serialized_end=437
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD5TYPE']._serialized_start=439
-  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD5TYPE']._serialized_end=467
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE']._serialized_end=477
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_INNERFIELD1TYPE']._serialized_start=365
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_INNERFIELD1TYPE']._serialized_end=414
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD3TYPE']._serialized_start=416
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD3TYPE']._serialized_end=447
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD5TYPE']._serialized_start=449
+  _globals['_COMMITUPLOADRESPONSE_FIELD1TYPE_FIELD5TYPE']._serialized_end=477
 # @@protoc_insertion_point(module_scope)

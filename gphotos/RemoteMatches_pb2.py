@@ -24,25 +24,26 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13RemoteMatches.proto\x12\x07gphotos\"\xf6\x04\n\rRemoteMatches\x12\x31\n\x06\x66ield1\x18\x01 \x01(\x0b\x32!.gphotos.RemoteMatches.Field1Type\x1a\xb1\x04\n\nField1Type\x12<\n\x06\x66ield2\x18\x02 \x01(\x0b\x32,.gphotos.RemoteMatches.Field1Type.Field2Type\x1a\xe4\x03\n\nField2Type\x12G\n\x06\x66ield1\x18\x01 \x01(\x0b\x32\x37.gphotos.RemoteMatches.Field1Type.Field2Type.Field1Type\x12G\n\x06\x66ield2\x18\x02 \x01(\x0b\x32\x37.gphotos.RemoteMatches.Field1Type.Field2Type.Field2Type\x1a\x1f\n\nField1Type\x12\x11\n\tsha1_hash\x18\x01 \x01(\x0c\x1a\xa2\x02\n\nField2Type\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x12R\n\x06\x66ield6\x18\x06 \x01(\x0b\x32\x42.gphotos.RemoteMatches.Field1Type.Field2Type.Field2Type.Field6Type\x1a\xac\x01\n\nField6Type\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x12]\n\x06\x66ield2\x18\x02 \x01(\x0b\x32M.gphotos.RemoteMatches.Field1Type.Field2Type.Field2Type.Field6Type.Field2Type\x1a,\n\nField2Type\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\t\x12\x0e\n\x06\x66ield3\x18\x03 \x01(\tb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x13RemoteMatches.proto\x12\x07gphotos\"\xb2\x05\n\rRemoteMatches\x12\x33\n\x06\x66ield1\x18\x01 \x01(\x0b\x32#.gphotos.RemoteMatches.RMField1Type\x1a\xeb\x04\n\x0cRMField1Type\x12@\n\x06\x66ield2\x18\x02 \x03(\x0b\x32\x30.gphotos.RemoteMatches.RMField1Type.RMField2Type\x1a\x98\x04\n\x0cRMField2Type\x12N\n\x06\x66ield1\x18\x01 \x01(\x0b\x32>.gphotos.RemoteMatches.RMField1Type.RMField2Type.RMField1Inner\x12N\n\x06\x66ield2\x18\x02 \x01(\x0b\x32>.gphotos.RemoteMatches.RMField1Type.RMField2Type.RMField2Inner\x1a\"\n\rRMField1Inner\x12\x11\n\tsha1_hash\x18\x01 \x01(\x0c\x1a\xc3\x02\n\rRMField2Inner\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x12[\n\x06\x66ield6\x18\x06 \x01(\x0b\x32K.gphotos.RemoteMatches.RMField1Type.RMField2Type.RMField2Inner.RMField6Type\x1a\xc1\x01\n\x0cRMField6Type\x12\x11\n\tmedia_key\x18\x01 \x01(\t\x12k\n\x06\x66ield2\x18\x02 \x01(\x0b\x32[.gphotos.RemoteMatches.RMField1Type.RMField2Type.RMField2Inner.RMField6Type.RMField2SubType\x1a\x31\n\x0fRMField2SubType\x12\x0e\n\x06\x66ield1\x18\x01 \x01(\t\x12\x0e\n\x06\x66ield3\x18\x03 \x01(\tB\"\n\x07gphotosB\x17RemoteMatchesOuterClassb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'RemoteMatches_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-  DESCRIPTOR._loaded_options = None
+  _globals['DESCRIPTOR']._loaded_options = None
+  _globals['DESCRIPTOR']._serialized_options = b'\n\007gphotosB\027RemoteMatchesOuterClass'
   _globals['_REMOTEMATCHES']._serialized_start=33
-  _globals['_REMOTEMATCHES']._serialized_end=663
-  _globals['_REMOTEMATCHES_FIELD1TYPE']._serialized_start=102
-  _globals['_REMOTEMATCHES_FIELD1TYPE']._serialized_end=663
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE']._serialized_start=179
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE']._serialized_end=663
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD1TYPE']._serialized_start=339
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD1TYPE']._serialized_end=370
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE']._serialized_start=373
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE']._serialized_end=663
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE_FIELD6TYPE']._serialized_start=491
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE_FIELD6TYPE']._serialized_end=663
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE_FIELD6TYPE_FIELD2TYPE']._serialized_start=619
-  _globals['_REMOTEMATCHES_FIELD1TYPE_FIELD2TYPE_FIELD2TYPE_FIELD6TYPE_FIELD2TYPE']._serialized_end=663
+  _globals['_REMOTEMATCHES']._serialized_end=723
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE']._serialized_start=104
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE']._serialized_end=723
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE']._serialized_start=187
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE']._serialized_end=723
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD1INNER']._serialized_start=363
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD1INNER']._serialized_end=397
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER']._serialized_start=400
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER']._serialized_end=723
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER_RMFIELD6TYPE']._serialized_start=530
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER_RMFIELD6TYPE']._serialized_end=723
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER_RMFIELD6TYPE_RMFIELD2SUBTYPE']._serialized_start=674
+  _globals['_REMOTEMATCHES_RMFIELD1TYPE_RMFIELD2TYPE_RMFIELD2INNER_RMFIELD6TYPE_RMFIELD2SUBTYPE']._serialized_end=723
 # @@protoc_insertion_point(module_scope)

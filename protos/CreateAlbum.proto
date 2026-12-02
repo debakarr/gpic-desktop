@@ -1,5 +1,7 @@
 syntax = "proto3";
 package gphotos;
+option java_package = "gphotos";
+option java_outer_classname = "CreateAlbumOuterClass";
 
 message CreateAlbum {
   string album_name = 1;
