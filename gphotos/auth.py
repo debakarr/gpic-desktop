@@ -62,6 +62,24 @@ class AuthManager:
             content=urlencode(auth_data),
             headers=headers,
         )
+        if resp.status_code == 403 and "badauthentication" in (resp.text or "").lower():
+            raise ProtocolError(
+                "auth_invalid",
+                "Authentication failed (BadAuthentication): master token or device credentials rejected",
+                status_code=403,
+            )
+        if resp.status_code == 401:
+            raise ProtocolError(
+                "auth_invalid",
+                "Auth endpoint returned HTTP 401 Unauthorized",
+                status_code=401,
+            )
+        if resp.status_code == 403:
+            raise ProtocolError(
+                "auth_scope",
+                "Auth endpoint returned HTTP 403 Forbidden",
+                status_code=403,
+            )
         resp.raise_for_status()
 
         parsed: dict[str, str] = {}

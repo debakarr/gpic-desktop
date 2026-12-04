@@ -66,6 +66,13 @@ class RichUploadDisplay:
         self._live: Optional[Live] = None
         self._last_line_state: dict[str, tuple[str, int]] = {}
         self._terminal_emitted: set[str] = set()
+        self._file_sizes: dict[str, int] = {
+            path: max(0, getattr(fp, "total_bytes", 0) or 0)
+            for path, fp in getattr(tracker, "files", {}).items()
+        }
+        self._file_resumed: dict[str, int] = {}
+        self._file_transferred: dict[str, int] = {}
+        self._skipped_keys: set[str] = set()
 
         env_no_color = bool(os.environ.get("NO_COLOR"))
         stdout_tty = _stdout_is_tty()
@@ -77,9 +84,14 @@ class RichUploadDisplay:
             console_tty = True if console is None else bool(console.is_terminal)
             self._use_live = stdout_tty and console_tty and not no_color and not env_no_color
 
-        # Overall progress bar
+        console_width = getattr(console, "width", 80) if console is not None else 80
+        if not isinstance(console_width, int) or console_width <= 0:
+            console_width = 80
+        self._name_width = max(14, min(40, console_width - 58))
+
+        # Overall progress bar (tracks newly transferred bytes, shows N/M files in description)
         self._overall = Progress(
-            TextColumn("{task.description}"),
+            TextColumn("{task.description}", markup=False),
             BarColumn(bar_width=None),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             TextColumn(" "),
@@ -89,8 +101,9 @@ class RichUploadDisplay:
         )
 
         # Per-file progress bar
+        name_col_fmt = f"  {{task.fields[name]:<{self._name_width}.{self._name_width}s}}"
         self._files = Progress(
-            TextColumn("  {task.fields[name]:<40.40s}"),
+            TextColumn(name_col_fmt, markup=False),
             BarColumn(bar_width=None),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             TextColumn(" "),
@@ -115,6 +128,89 @@ class RichUploadDisplay:
         stream.write(clean + "\n")
         stream.flush()
 
+    def _overall_byte_progress(self) -> tuple[int, int]:
+        skipped_bytes = sum(self._file_sizes.get(k, 0) for k in self._skipped_keys)
+        resumed_bytes = sum(
+            self._file_resumed.get(k, 0)
+            for k in self._file_resumed
+            if k not in self._skipped_keys
+        )
+        effective_total = max(0, self._total_bytes - skipped_bytes - resumed_bytes)
+        transferred = sum(
+            v for k, v in self._file_transferred.items() if k not in self._skipped_keys
+        )
+        if effective_total <= 0:
+            if (
+                self._total_files > 0
+                and self._tracker.done_count >= self._total_files
+                and self._tracker.failed == 0
+            ):
+                return (1, 1)
+            return (0, max(self._total_bytes, 1))
+        return (min(transferred, effective_total), effective_total)
+
+    def _record_file_progress(self, key: str, fp: FileProgress) -> None:
+        total = max(0, int(getattr(fp, "total_bytes", 0) or 0))
+        if total > 0:
+            self._file_sizes[key] = total
+        else:
+            total = self._file_sizes.get(key, 0)
+
+        if fp.status == "skipped":
+            self._skipped_keys.add(key)
+            self._file_resumed[key] = 0
+            self._file_transferred[key] = 0
+            return
+
+        if fp.status in ("uploading", "resuming", "committing", "completed"):
+            raw_resumed = max(0, int(getattr(fp, "resume_offset", 0) or 0))
+            if total > 0:
+                raw_resumed = min(raw_resumed, total)
+            resumed = max(self._file_resumed.get(key, 0), raw_resumed)
+            self._file_resumed[key] = resumed
+
+            bytes_up = max(0, int(getattr(fp, "bytes_uploaded", 0) or 0))
+            newly = max(0, bytes_up - resumed)
+            if fp.status == "completed" and total > 0:
+                newly = max(newly, max(0, total - resumed))
+            if total > 0:
+                newly = min(newly, max(0, total - resumed))
+            self._file_transferred[key] = max(self._file_transferred.get(key, 0), newly)
+
+    def _record_file_result(self, path: str, name: str, result: Any) -> None:
+        if path and (
+            path in self._file_sizes
+            or path in self._file_transferred
+            or path in self._file_resumed
+            or path in self._file_tasks
+        ):
+            key = path
+        elif name and name in self._file_sizes:
+            key = name
+        else:
+            key = path or name
+
+        size = self._file_sizes.get(key, 0)
+        if size <= 0 and path and path in getattr(self._tracker, "files", {}):
+            size = max(0, int(getattr(self._tracker.files[path], "total_bytes", 0) or 0))
+        if size <= 0:
+            size = max(0, int(getattr(result, "size_bytes", 0) or 0))
+        if size > 0:
+            self._file_sizes[key] = size
+
+        status = getattr(result, "status", "unknown")
+        if status == "skipped":
+            self._skipped_keys.add(key)
+            self._file_resumed[key] = 0
+            self._file_transferred[key] = 0
+        elif status == "uploaded":
+            resumed = self._file_resumed.get(key, 0)
+            if size > 0:
+                self._file_transferred[key] = max(
+                    self._file_transferred.get(key, 0),
+                    max(0, size - resumed),
+                )
+
     def __enter__(self):
         if self._quiet:
             return self
@@ -126,8 +222,8 @@ class RichUploadDisplay:
             return self
 
         self._task_id = self._overall.add_task(
-            "Files",
-            total=self._total_files,
+            f"0/{self._total_files} files",
+            total=max(self._total_bytes, 1),
             completed=0,
         )
 
@@ -142,6 +238,10 @@ class RichUploadDisplay:
 
     def __exit__(self, *args):
         if self._live:
+            try:
+                self._live.update(self._build_renderable(), refresh=True)
+            except Exception:
+                pass
             self._live.__exit__(*args)
             self._live = None
 
@@ -150,11 +250,18 @@ class RichUploadDisplay:
         completed = self._tracker.completed
         failed = self._tracker.failed
         skipped = self._tracker.skipped
-        remaining = self._total_files - done
+        remaining = max(0, self._total_files - done)
+
+        completed_bytes, effective_total_bytes = self._overall_byte_progress()
 
         # Update overall task
         if self._task_id is not None:
-            self._overall.update(self._task_id, completed=done)
+            self._overall.update(
+                self._task_id,
+                description=f"{done}/{self._total_files} files",
+                total=effective_total_bytes,
+                completed=completed_bytes,
+            )
 
         # Build summary
         parts = []
@@ -201,11 +308,18 @@ class RichUploadDisplay:
         self._write_plain_line(f"[{done}/{self._total_files}] {fp.file_name}: {desc}")
 
     def note_result(self, result: Any) -> None:
-        """Emit a terminal plain-line update for a FileResult if not already logged."""
-        if self._quiet or self._use_live:
+        """Update overall progress for a FileResult (or emit a plain-line update)."""
+        if self._quiet:
             return
         path = getattr(result, "path", "") or ""
         name = path.split("/")[-1].split("\\")[-1] if path else ""
+        self._record_file_result(path, name, result)
+
+        if self._use_live:
+            if self._live:
+                self._live.update(self._build_renderable())
+            return
+
         if path in self._terminal_emitted or name in self._terminal_emitted:
             return
         self._terminal_emitted.add(path or name)
@@ -225,11 +339,14 @@ class RichUploadDisplay:
         if self._quiet:
             return
 
+        key = getattr(fp, "file_path", "") or fp.file_name
+        self._record_file_progress(key, fp)
+
         if not self._use_live:
             self._plain_status_line(fp)
             return
 
-        task_id = self._file_tasks.get(fp.file_name)
+        task_id = self._file_tasks.get(key)
 
         if fp.status in ("completed", "error", "skipped", "cancelled"):
             if task_id is not None:
@@ -237,7 +354,9 @@ class RichUploadDisplay:
                     self._files.remove_task(task_id)
                 except Exception:
                     pass
-                self._file_tasks.pop(fp.file_name, None)
+                self._file_tasks.pop(key, None)
+            if self._live:
+                self._live.update(self._build_renderable())
             return
 
         total = fp.total_bytes
@@ -245,7 +364,7 @@ class RichUploadDisplay:
 
         status = fp.status.capitalize()
         if fp.attempt > 1:
-            status += f" [retry {fp.attempt}]"
+            status += f" \\[retry {fp.attempt}]"
         elif fp.status == "resuming" and fp.resumed_percentage > 0:
             status = f"[blue]Resuming from {fp.resumed_percentage:.1f}%[/blue]"
 
@@ -257,8 +376,20 @@ class RichUploadDisplay:
                 completed=completed,
                 status=status,
             )
-            self._file_tasks[fp.file_name] = task_id
+            self._file_tasks[key] = task_id
         else:
+            if fp.status == "resuming" and getattr(fp, "resume_offset", 0) > 0:
+                task_obj = next(
+                    (t for t in self._files.tasks if t.id == task_id),
+                    None,
+                )
+                if task_obj is not None and (task_obj.completed or 0) == 0:
+                    self._files.reset(
+                        task_id,
+                        start=True,
+                        total=total,
+                        completed=completed,
+                    )
             self._files.update(
                 task_id,
                 total=total,

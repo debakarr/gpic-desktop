@@ -624,3 +624,167 @@ def test_quiet_suppresses_progress_and_emits_errors_only(
     assert res_fail.exit_code == 6
     assert res_fail.stdout == ""
     assert "Disk read failed" in res_fail.stderr
+
+
+def test_help_exit_codes_no_raw_backspace_and_corrupt_config_safety(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    cfg_path = isolated_env["cfg_path"]
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text("{corrupt json!!!", encoding="utf-8")
+
+    for args in (["--help"], ["upload", "--help"]):
+        res = runner.invoke(cli, args)
+        assert res.exit_code == 0
+        assert "\x08" not in res.stdout
+        assert "Exit codes:" in res.stdout
+        assert "130  Cancelled" in res.stdout
+
+    # version works even with corrupt config.json
+    res_ver = runner.invoke(cli, ["version", "--json"])
+    assert res_ver.exit_code == 0
+    assert json.loads(res_ver.stdout)["version"] == __version__
+
+    # Commands needing config report actionable error pointing to config_path
+    res_status = runner.invoke(cli, ["status"])
+    assert res_status.exit_code == 2
+    assert str(cfg_path) in res_status.stderr
+
+    img = isolated_env["tmp_path"] / "a.jpg"
+    img.write_bytes(b"123")
+    res_up = runner.invoke(cli, ["upload", "--json", str(img)])
+    assert res_up.exit_code == 2
+    assert str(cfg_path) in res_up.stderr
+    doc_up = json.loads(res_up.stdout)
+    assert doc_up["ok"] is False
+    assert doc_up["error"]["code"] == "usage_error"
+
+    res_doc = runner.invoke(cli, ["doctor", "--json"])
+    assert res_doc.exit_code == 2
+    doc_d = json.loads(res_doc.stdout)
+    assert doc_d["ok"] is False
+    assert any(c["name"] == "config_file" and c["status"] == "error" for c in doc_d["checks"])
+
+
+def test_declined_confirmation_exits_130_in_normal_and_json_modes(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    _seed_account(isolated_env["cfg_path"])
+    img = isolated_env["tmp_path"] / "a.jpg"
+    img.write_bytes(b"abc")
+
+    res_normal = runner.invoke(cli, ["upload", "--delete", str(img)], input="n\n")
+    assert res_normal.exit_code == 130
+
+    res_json = runner.invoke(cli, ["upload", "--json", "--delete", str(img)], input="n\n")
+    assert res_json.exit_code == 130
+    doc = json.loads(res_json.stdout)
+    _assert_upload_envelope_schema(doc, expect_ok=False)
+    assert doc["error"]["code"] == "cancelled"
+
+
+def test_double_sigint_restores_cursor_and_exits_130(
+    runner: CliRunner, isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
+    import os
+    import signal
+
+    _seed_account(isolated_env["cfg_path"])
+    img = isolated_env["tmp_path"] / "a.jpg"
+    img.write_bytes(b"abc")
+
+    cursor_calls: list[bool] = []
+    orig_make_console = cli_mod._make_console
+
+    def _tracked_console(*, err=False, no_color=False):
+        c = orig_make_console(err=err, no_color=no_color)
+        orig_show = c.show_cursor
+
+        def _spy_show(show=True):
+            cursor_calls.append(show)
+            return orig_show(show)
+
+        monkeypatch.setattr(c, "show_cursor", _spy_show)
+        return c
+
+    monkeypatch.setattr(cli_mod, "_make_console", _tracked_console)
+    monkeypatch.setattr(cli_mod, "_is_stdout_tty", lambda: True)
+    monkeypatch.setattr(
+        os,
+        "_exit",
+        lambda code: (_ for _ in ()).throw(AssertionError("os._exit must not be called")),
+    )
+
+    class DoubleSigintManager:
+        def __init__(self, **kwargs):
+            self.progress = ProgressTracker()
+            self.results = []
+
+        @staticmethod
+        def auto_threads(files):
+            return 1
+
+        def start(self, paths, files=None):
+            handler = signal.getsignal(signal.SIGINT)
+            handler(signal.SIGINT, None)
+            handler(signal.SIGINT, None)
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(cli_mod, "UploadManager", DoubleSigintManager)
+    monkeypatch.setattr(rich_display_mod, "Live", lambda *a, **kw: type(
+        "_NoopLive", (), {"__enter__": lambda s: s, "__exit__": lambda s, *a: None, "update": lambda s, *a, **kw: None}
+    )())
+
+    res = runner.invoke(cli, ["upload", "--yes", str(img)])
+    assert res.exit_code == 130
+    assert True in cursor_calls
+    assert "Force quitting..." in res.stderr
+
+
+def test_saver_quota_conflict_and_threads_upper_bound_exit_2(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    _seed_account(isolated_env["cfg_path"])
+    img = isolated_env["tmp_path"] / "a.jpg"
+    img.write_bytes(b"abc")
+
+    res_sq = runner.invoke(cli, ["upload", "--json", "--saver", "--quota", str(img)])
+    assert res_sq.exit_code == 2
+    doc_sq = json.loads(res_sq.stdout)
+    _assert_upload_envelope_schema(doc_sq, expect_ok=False)
+    assert doc_sq["error"]["code"] == "usage_error"
+
+    res_t = runner.invoke(cli, ["upload", "--json", "-t", "33", str(img)])
+    assert res_t.exit_code == 2
+    doc_t = json.loads(res_t.stdout)
+    _assert_upload_envelope_schema(doc_t, expect_ok=False)
+    assert doc_t["error"]["code"] == "usage_error"
+
+
+def test_doctor_json_schema_and_exit_codes(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    # Without creds -> exit 3, ok=False
+    res_no_creds = runner.invoke(cli, ["doctor", "--json"])
+    assert res_no_creds.exit_code == 3
+    doc_fail = json.loads(res_no_creds.stdout)
+    assert doc_fail["schema_version"] == 1
+    assert doc_fail["command"] == "doctor"
+    assert doc_fail["ok"] is False
+    assert doc_fail["online"] is False
+    assert doc_fail["summary"]["error"] >= 1
+    assert doc_fail["error"]["code"] == "auth_error"
+
+    # With valid creds -> exit 0, ok=True
+    _seed_account(isolated_env["cfg_path"], "alice@example.com")
+    res_ok = runner.invoke(cli, ["doctor", "--json"])
+    assert res_ok.exit_code == 0
+    doc_ok = json.loads(res_ok.stdout)
+    assert doc_ok["schema_version"] == 1
+    assert doc_ok["command"] == "doctor"
+    assert doc_ok["ok"] is True
+    assert doc_ok["summary"]["error"] == 0
+    assert doc_ok["error"] is None
+    _assert_no_secrets(res_ok.stdout)

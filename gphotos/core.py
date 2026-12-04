@@ -249,10 +249,9 @@ def _notify(observer: ObserverType, event: object) -> None:
         observer.on_event(event)
 
 
-def _normalize_extensions(extensions: Optional[Sequence[str] | set[str]]) -> set[str]:
-    raw = extensions if extensions is not None else GooglePhotosAPI.get_supported_extensions()
+def _parse_extensions_set(extensions: Sequence[str] | set[str]) -> set[str]:
     normalized: set[str] = set()
-    for ext in raw:
+    for ext in extensions:
         cleaned = ext.strip().lower()
         if not cleaned:
             continue
@@ -260,6 +259,13 @@ def _normalize_extensions(extensions: Optional[Sequence[str] | set[str]]) -> set
             cleaned = f".{cleaned}"
         normalized.add(cleaned)
     return normalized
+
+
+def _normalize_extensions(extensions: Optional[Sequence[str] | set[str]]) -> set[str]:
+    supported_all = GooglePhotosAPI.get_supported_extensions()
+    if extensions is None:
+        return set(supported_all)
+    return _parse_extensions_set(extensions) & supported_all
 
 
 def _pure_path(path: str) -> PurePosixPath | PureWindowsPath:
@@ -295,12 +301,31 @@ def scan(
     observer: ObserverType = None,
 ) -> ScanResult:
     """Scan paths using os.stat/scandir only (no file reads or hashing)."""
-    supported = _normalize_extensions(extensions)
+    supported_all = GooglePhotosAPI.get_supported_extensions()
+    if extensions is None:
+        supported = set(supported_all)
+        unsupported_filter: set[str] = set()
+    else:
+        requested = _parse_extensions_set(extensions)
+        supported = requested & supported_all
+        unsupported_filter = requested - supported_all
     scanned_files: list[ScannedFile] = []
     root_summaries: list[ScanRootSummary] = []
     issues: list[ScanIssue] = []
     seen_files: set[str] = set()
     total_bytes = 0
+
+    if unsupported_filter:
+        joined = ", ".join(sorted(unsupported_filter))
+        issues.append(
+            ScanIssue(
+                root="",
+                path=joined,
+                kind="unsupported",
+                code="UNSUPPORTED_EXTENSION",
+                message=f"Unsupported extension(s) in filter ignored: {joined}",
+            )
+        )
 
     def _emit_progress(root_str: str, path_str: str) -> None:
         _notify(
@@ -315,7 +340,7 @@ def scan(
         )
 
     for raw_root in paths:
-        root_str = str(raw_root)
+        root_str = os.path.expanduser(str(raw_root))
         abs_root = os.path.abspath(root_str)
         root_file_count = 0
         root_bytes = 0

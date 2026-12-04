@@ -99,6 +99,14 @@ class AuthValidationError(ValueError):
         self.code = code
 
 
+class ConfigLoadError(RuntimeError):
+    """Raised when config.json exists but cannot be read or parsed."""
+
+    def __init__(self, config_path: Path, message: str) -> None:
+        super().__init__(message)
+        self.config_path = config_path
+
+
 def validate_auth_string(auth_string: str) -> dict[str, str]:
     """Validate an Android Google Photos auth string and return parsed fields.
 
@@ -214,16 +222,39 @@ class ConfigManager:
 
     def load(self):
         if self.config_path.exists():
-            data = json.loads(self.config_path.read_text(encoding="utf-8"))
-            self.config.selected_email = data.get("selected_email", "")
-            self.config.upload_threads = data.get("upload_threads", 0)
-            self.config.recursive = data.get("recursive", False)
-            self.config.force_upload = data.get("force_upload", False)
-            self.config.delete_after_upload = data.get("delete_after_upload", False)
-            self.config.saver_mode = data.get("saver_mode", False)
-            self.config.use_quota = data.get("use_quota", False)
-            self.config.proxy = data.get("proxy", "")
+            try:
+                raw = self.config_path.read_text(encoding="utf-8")
+                data = json.loads(raw)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+                raise ConfigLoadError(
+                    self.config_path,
+                    f"Cannot read config file '{self.config_path}': {e}",
+                ) from e
+            if not isinstance(data, dict):
+                raise ConfigLoadError(
+                    self.config_path,
+                    f"Invalid config format in '{self.config_path}': expected a JSON object.",
+                )
             creds_data = data.get("credentials", [])
+            if not isinstance(creds_data, list) or any(not isinstance(c, dict) for c in creds_data):
+                raise ConfigLoadError(
+                    self.config_path,
+                    f"Invalid credentials list in '{self.config_path}'.",
+                )
+            self.config.selected_email = str(data.get("selected_email", "") or "")
+            try:
+                self.config.upload_threads = int(data.get("upload_threads", 0) or 0)
+            except (TypeError, ValueError) as e:
+                raise ConfigLoadError(
+                    self.config_path,
+                    f"Invalid 'upload_threads' value in '{self.config_path}': {e}",
+                ) from e
+            self.config.recursive = bool(data.get("recursive", False))
+            self.config.force_upload = bool(data.get("force_upload", False))
+            self.config.delete_after_upload = bool(data.get("delete_after_upload", False))
+            self.config.saver_mode = bool(data.get("saver_mode", False))
+            self.config.use_quota = bool(data.get("use_quota", False))
+            self.config.proxy = str(data.get("proxy", "") or "")
             self.config.credentials = [
                 Credential(
                     email=c.get("email", ""),

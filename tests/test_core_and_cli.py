@@ -508,11 +508,16 @@ def test_cli_upload_delete_confirmation_and_final_report_table(
 
     out = res_yes.stdout
     assert "Upload Report" in out
-    assert "ok.jpg" in out and "KEY_OK" in out and "uploaded" in out
-    assert "dup.jpg" in out and "KEY_DUP" in out and "skipped" in out
-    assert "bad.jpg" in out and "failed" in out
-    assert "DELETED:" in out and str(img_ok) in out
-    assert "KEPT:" in out and str(img_skip) in out and str(img_fail) in out
+    report_part = out.split("Upload Report", 1)[1]
+    assert "ok.jpg" in report_part and "KEY_OK" in report_part and "uploaded" in report_part
+    assert "dup.jpg" in report_part and "KEY_DUP" in report_part and "skipped" in report_part
+    assert "bad.jpg" in report_part and "failed" in report_part
+    assert "deleted" in report_part and "kept" in report_part
+    assert "Delete summary: 1 deleted, 2 kept" in out
+    assert "Delete report:" not in out
+    assert report_part.count("ok.jpg") == 1
+    assert report_part.count("dup.jpg") == 1
+    assert report_part.count("bad.jpg") == 1
     assert "Totals:" in out
 
     # last_run.json persisted without secrets
@@ -664,3 +669,272 @@ def test_cli_upload_json_mode_keeps_stdout_valid_json(
     assert payload["results"][0]["media_key"] == "KEY_JSON"
     assert payload["error"] is None
     assert "Preflight summary:" in res.stderr
+
+
+def test_scan_expands_tilde_and_intersects_extensions_with_supported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    home_dir = tmp_path / "home"
+    photos = home_dir / "Photos"
+    photos.mkdir(parents=True)
+    jpg = photos / "pic.jpg"
+    txt = photos / "readme.txt"
+    jpg.write_bytes(b"jpg")
+    txt.write_text("txt", encoding="utf-8")
+
+    monkeypatch.setenv("HOME", str(home_dir))
+    res = scan(["~/Photos"], extensions=[".jpg", ".txt"])
+    assert [f.path for f in res.files] == [str(jpg.absolute())]
+    assert any(i.kind == "unsupported" and ".txt" in i.message for i in res.issues)
+
+    res_txt_only = scan([photos], extensions=["txt"])
+    assert res_txt_only.files == ()
+    assert any(i.kind == "unsupported" and ".txt" in i.message for i in res_txt_only.issues)
+
+
+def test_rich_display_tracks_bytes_escapes_markup_dedupes_paths_and_scales_80col():
+    import io
+    from rich.console import Console
+    from gphotos.rich_display import RichUploadDisplay
+
+    buf = io.StringIO()
+    console = Console(file=buf, width=80, force_terminal=True, color_system=None)
+
+    tracker = ProgressTracker()
+    p1 = "/tmp/dir1/photo[1].jpg"
+    p2 = "/tmp/dir2/photo[1].jpg"
+    p3 = "/tmp/dir3/skip.jpg"
+    tracker.add_file(p1, 1000)
+    tracker.add_file(p2, 2000)
+    tracker.add_file(p3, 5000)
+
+    with RichUploadDisplay(tracker, 3, 8000, console=console, use_live=True) as disp:
+        # 80-col console leaves reasonable filename width for bar column
+        assert disp._name_width <= 26
+
+        # Duplicate basenames across subdirectories get distinct task IDs
+        fp1 = CoreFileProgress(p1, "photo[1].jpg", "uploading", bytes_uploaded=400, total_bytes=1000, attempt=2)
+        fp2 = CoreFileProgress(p2, "photo[1].jpg", "resuming", bytes_uploaded=1200, total_bytes=2000, resume_offset=1000)
+        disp.update_file(fp1)
+        disp.update_file(fp2)
+        assert len(disp._file_tasks) == 2
+        assert p1 in disp._file_tasks and p2 in disp._file_tasks
+
+        # Retry badge is escaped and filename with [1] is preserved
+        rendered = console.export_text if hasattr(console, "export_text") else None
+        _ = rendered
+        with console.capture() as cap:
+            console.print(disp._build_renderable())
+        snap = cap.get()
+        assert "photo[1].jpg" in snap
+        assert "[retry 2]" in snap
+        assert "0/3 files" in snap
+
+        # Skipped and resume_offset bytes are excluded from newly transferred bytes & effective_total
+        fp3_skip = CoreFileProgress(p3, "skip.jpg", "skipped", bytes_uploaded=0, total_bytes=5000)
+        disp.update_file(fp3_skip)
+        tracker.skipped += 1
+        disp.note_result(FileResult(path=p3, status="skipped", size_bytes=5000))
+
+        # p1 newly transferred = 400; p2 newly transferred = 1200 - 1000 = 200 -> 600 total
+        # effective_total = 8000 - 5000 (skipped) - 1000 (resumed) = 2000
+        completed_b, eff_total_b = disp._overall_byte_progress()
+        assert completed_b == 600
+        assert eff_total_b == 2000
+
+        # Terminal updates + note_result drive overall progress cleanly to 100% and 3/3 files
+        disp.update_file(CoreFileProgress(p1, "photo[1].jpg", "completed", bytes_uploaded=1000, total_bytes=1000))
+        tracker.completed += 1
+        disp.note_result(FileResult(path=p1, status="uploaded", size_bytes=1000))
+
+        disp.update_file(CoreFileProgress(p2, "photo[1].jpg", "completed", bytes_uploaded=2000, total_bytes=2000, resume_offset=1000))
+        tracker.completed += 1
+        disp.note_result(FileResult(path=p2, status="uploaded", size_bytes=2000))
+
+        overall_task = disp._overall.tasks[0]
+        assert overall_task.description == "3/3 files"
+        assert overall_task.completed == overall_task.total
+        assert overall_task.percentage == pytest.approx(100.0)
+
+
+def test_resume_command_redacts_proxy_credentials():
+    cmd = cli_mod._format_resume_command(
+        paths=("/tmp/photos",),
+        recursive=True,
+        threads=4,
+        force=False,
+        delete=False,
+        album="",
+        account="",
+        saver=False,
+        quota=False,
+        proxy="http://alice:supersecretpass@proxy.local:8080",
+        sort_size=False,
+    )
+    assert "supersecretpass" not in cmd
+    assert "[REDACTED]:[REDACTED]@proxy.local:8080" in cmd
+
+
+def test_large_batch_report_capping_all_flag_and_recovery_hints(
+    runner: CliRunner, isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
+    cfg_path = isolated_env["cfg_path"]
+    tmp_path = isolated_env["tmp_path"]
+    mgr = ConfigManager(cfg_path)
+    mgr.add_credential(make_auth("alice@example.com"))
+    mgr.set_active("alice@example.com")
+
+    batch_dir = tmp_path / "Large"
+    batch_dir.mkdir()
+    media_paths: list[Path] = []
+    for i in range(30):
+        p = batch_dir / f"img_{i:02d}.jpg"
+        p.write_bytes(b"x")
+        media_paths.append(p)
+    for i in range(12):
+        (batch_dir / f"skip_{i:02d}.txt").write_text("txt", encoding="utf-8")
+
+    class BatchManager:
+        def __init__(self, **kwargs):
+            self._on_event = kwargs["on_event"]
+            self.progress = ProgressTracker()
+            self.results: list[UploadResult] = []
+
+        @staticmethod
+        def auto_threads(files):
+            return 2
+
+        def start(self, paths, files=None):
+            for idx, p in enumerate(files or []):
+                if idx == 29:
+                    ur = UploadResult(
+                        p, False, "",
+                        error="HTTP 429 Too Many Requests",
+                        status="failed",
+                        reason="HTTP 429 Too Many Requests",
+                        error_code="rate_limited",
+                    )
+                else:
+                    ur = UploadResult(
+                        p, True, f"MK_{idx:02d}",
+                        status="uploaded",
+                        reason="Uploaded",
+                        verification="committed",
+                    )
+                self.results.append(ur)
+                self._on_event("file_result", ur)
+
+        def cancel(self):
+            pass
+
+    monkeypatch.setattr(cli_mod, "UploadManager", BatchManager)
+
+    # Default run caps preflight issues (10) and ok table rows (25), but ALWAYS shows failed row + hints
+    res_capped = runner.invoke(cli, ["upload", "--yes", str(batch_dir)])
+    assert res_capped.exit_code == 5
+    assert "more skipped input(s)" in res_capped.stdout
+    assert "4 more uploaded/skipped row(s) omitted" in res_capped.stdout
+    report_capped = res_capped.stdout.split("Upload Report", 1)[1]
+    assert "MK_28" not in report_capped
+    assert "img_29.jpg" in report_capped
+    assert "Recovery hints:" in res_capped.stdout
+    assert "[rate_limited]" in res_capped.stdout
+    assert "-t/--threads" in res_capped.stdout
+
+    # --all / -v shows every row and every skipped input
+    res_all = runner.invoke(cli, ["upload", "--yes", "--all", str(batch_dir)])
+    assert res_all.exit_code == 5
+    assert "omitted" not in res_all.stdout
+    assert "more skipped input(s)" not in res_all.stdout
+    report_all = res_all.stdout.split("Upload Report", 1)[1]
+    assert "MK_28" in report_all
+
+
+def test_status_diagnostics_and_doctor_offline_and_online(
+    runner: CliRunner, isolated_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+):
+    cfg_path = isolated_env["cfg_path"]
+    mgr = ConfigManager(cfg_path)
+    mgr.add_credential(make_auth("alice@example.com"))
+    mgr.set_active("alice@example.com")
+    mgr.set_setting("delete", "true")
+    mgr.set_setting("proxy", "http://u:secretpw@127.0.0.1:8080")
+    mgr.save_last_run(
+        {
+            "timestamp": "2026-12-01T10:00:00+00:00",
+            "account_email": "alice@example.com",
+            "total_files": 2,
+            "uploaded": 1,
+            "skipped": 0,
+            "failed": 1,
+            "cancelled": 0,
+            "deleted": 0,
+            "total_bytes": 100,
+            "elapsed_seconds": 0.5,
+            "status": "completed_with_errors",
+        }
+    )
+    os.chmod(cfg_path, 0o644)
+
+    real_client_cls = httpx.Client
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("offline status/doctor must not open network")),
+    )
+
+    res_status = runner.invoke(cli, ["status"])
+    assert res_status.exit_code == 0
+    assert "photos.native valid" in res_status.stdout
+    assert "1 saved" in res_status.stdout
+    assert "0o644" in res_status.stdout
+    assert "delete=delete_verified" in res_status.stdout
+    assert "secretpw" not in res_status.stdout
+    assert "[REDACTED]:[REDACTED]@127.0.0.1:8080" in res_status.stdout
+    assert "Retry hint:" in res_status.stdout
+    assert "gpic tui" in res_status.stdout
+
+    res_doc_off = runner.invoke(cli, ["doctor"])
+    assert res_doc_off.exit_code == 0
+    assert "[OK] accounts:" in res_doc_off.stdout
+    assert "[WARN] config_permissions:" in res_doc_off.stdout
+
+    # Online doctor probe with mocked httpx.Client
+    os.chmod(cfg_path, 0o600)
+
+    def _mock_client(*args, **kwargs):
+        return real_client_cls(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, text="Auth=SYNTH_TOK\nExpiry=9999999999\n")
+            )
+        )
+
+    monkeypatch.setattr(httpx, "Client", _mock_client)
+    res_doc_on = runner.invoke(cli, ["doctor", "--online"])
+    assert res_doc_on.exit_code == 0
+    assert "[OK] online_auth:" in res_doc_on.stdout
+
+    def _mock_bad_auth(*args, **kwargs):
+        return real_client_cls(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(403, text="Error=BadAuthentication\n")
+            )
+        )
+
+    monkeypatch.setattr(httpx, "Client", _mock_bad_auth)
+    res_doc_fail = runner.invoke(cli, ["doctor", "--online"])
+    assert res_doc_fail.exit_code == 3
+    assert "[ERROR] online_auth:" in res_doc_fail.stdout
+    _assert_no_secrets(res_doc_fail.output)
+
+
+def test_tui_accepts_short_f_and_rejects_saver_quota_conflict(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    res_help = runner.invoke(cli, ["tui", "--help"])
+    assert res_help.exit_code == 0
+    assert "-f, --force" in res_help.stdout
+
+    res_conflict = runner.invoke(cli, ["tui", "--saver", "--quota"])
+    assert res_conflict.exit_code == 2
+    assert "cannot be used together" in res_conflict.stderr

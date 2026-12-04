@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import platform
 import shlex
 import signal
+import stat
 import sys
 import time
 from datetime import datetime, timezone
@@ -13,14 +16,19 @@ from typing import Any, IO, Optional
 import click
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from gphotos import __version__
 from gphotos.config import (
+    CONFIG_FILE_NAME,
     CONFIG_KEYS,
+    ConfigLoadError,
     ConfigManager,
     Credential,
+    get_config_dir,
     redact_obj as _redact_obj,
     redact_secrets as _redact_secrets,
+    validate_auth_string,
 )
 from gphotos.core import (
     CancelToken,
@@ -47,6 +55,55 @@ EXIT_INPUT_ERROR = 4
 EXIT_PARTIAL_FAILURE = 5
 EXIT_ALL_FAILED = 6
 EXIT_CANCELLED = 130
+
+_PREFLIGHT_ISSUE_CAP = 10
+_REPORT_OK_ROW_CAP = 25
+
+_RECOVERY_HINTS: dict[str, str] = {
+    "auth_scope": (
+        "Capture a photos.native credential and re-add: "
+        "adb logcat | grep photos.native | gpic creds add --stdin"
+    ),
+    "auth_invalid": (
+        "Re-capture a fresh auth token from your device and run: "
+        "gpic creds add --stdin"
+    ),
+    "rate_limited": (
+        "Rate limited by Google Photos; wait a few minutes and reduce concurrency "
+        "with -t/--threads (e.g. -t 2)."
+    ),
+    "media_rejected": (
+        "One or more files were rejected as unsupported or corrupt media; "
+        "inspect the failing file(s)."
+    ),
+    "no_media_key": (
+        "Upload committed without returning a media key (unsupported or corrupt media); "
+        "verify the failing file(s)."
+    ),
+    "upload_expired": (
+        "Upload session expired; re-run the command to start a fresh upload session."
+    ),
+    "network": (
+        "Network error; check your internet connection or --proxy settings and retry."
+    ),
+    "cancelled": "Re-run the upload command to resume from cached progress.",
+    "partial": "Inspect failed files and re-run the upload command to retry.",
+    "AUTH_ERROR": (
+        "Capture a photos.native credential and re-add: "
+        "adb logcat | grep photos.native | gpic creds add --stdin"
+    ),
+    "RATE_LIMITED": (
+        "Rate limited by Google Photos; wait a few minutes and reduce concurrency "
+        "with -t/--threads (e.g. -t 2)."
+    ),
+    "NETWORK_TIMEOUT": "Network error; check your internet connection or --proxy settings and retry.",
+    "NETWORK_ERROR": "Network error; check your internet connection or --proxy settings and retry.",
+    "IO_ERROR": "Verify the failing file exists and is readable, then retry.",
+}
+
+
+class _ForceQuitSignal(BaseException):
+    """Raised on second SIGINT to unwind Rich Live and restore terminal state."""
 
 _SAFE_LAST_RUN_KEYS = frozenset(
     {
@@ -196,6 +253,82 @@ def _format_last_run(last_run: Optional[dict]) -> str:
     return f"{ts} ({status}): {', '.join(parts)}, {total_bytes}{acct_part}"
 
 
+def _recovery_hint_for_code(code: str) -> Optional[str]:
+    if not code:
+        return None
+    return _RECOVERY_HINTS.get(code) or _RECOVERY_HINTS.get(code.lower())
+
+
+def _credential_scope_ok(cred: Credential) -> bool:
+    svc = cred.effective_service()
+    return cred.has_token() and "photos.native" in svc and "userinfo.profile" not in svc
+
+
+def _compact_service_label(service: str) -> str:
+    if not service:
+        return "-"
+    if "photos.native" in service:
+        return "photos.native"
+    if "userinfo.profile" in service:
+        return "userinfo.profile"
+    prefix = "oauth2:https://www.googleapis.com/auth/"
+    if service.startswith(prefix):
+        return service[len(prefix):]
+    return service
+
+
+def _check_config_permissions(config_path: Path) -> tuple[bool, str]:
+    if platform.system() == "Windows" or not config_path.exists():
+        return True, "ok"
+    try:
+        mode = stat.S_IMODE(config_path.stat().st_mode)
+    except OSError as e:
+        return False, f"unreadable ({e})"
+    if mode & 0o077:
+        return False, f"{oct(mode)} (insecure; run: chmod 600 {config_path})"
+    return True, "0600"
+
+
+def _resolve_no_color(ctx: click.Context, no_color: bool = False) -> bool:
+    obj = ctx.obj or {}
+    return bool(no_color or obj.get("no_color") or os.environ.get("NO_COLOR"))
+
+
+def _get_config(
+    ctx: click.Context,
+    *,
+    json_output: bool = False,
+    command: str = "",
+) -> ConfigManager:
+    ctx.ensure_object(dict)
+    cfg = ctx.obj.get("config")
+    if cfg is not None:
+        return cfg
+    try:
+        cfg = ConfigManager()
+    except (ConfigLoadError, OSError, json.JSONDecodeError, ValueError) as e:
+        config_path = getattr(e, "config_path", None) or (get_config_dir() / CONFIG_FILE_NAME)
+        msg = f"{e}"
+        hint = f"Fix or remove '{config_path}' and try again."
+        click.echo(f"Error: {msg}\n{hint}", err=True)
+        if json_output and command:
+            _emit_json(
+                {
+                    "schema_version": 1,
+                    "command": command,
+                    "ok": False,
+                    "error": {
+                        "code": "usage_error",
+                        "message": msg,
+                        "hint": hint,
+                    },
+                }
+            )
+        ctx.exit(EXIT_USAGE_ERROR)
+    ctx.obj["config"] = cfg
+    return cfg
+
+
 def _build_status_payload(config: ConfigManager, cache: UploadCache) -> dict[str, Any]:
     last_run = _sanitize_last_run(config.load_last_run())
     return {
@@ -218,20 +351,77 @@ def _show_status(config: ConfigManager, *, json_output: bool = False) -> None:
         _emit_json(_build_status_payload(config, cache))
         return
 
-    active_email = config.config.selected_email or "none (run: gpic creds add)"
+    creds = config.config.credentials
+    valid_native = sum(1 for c in creds if _credential_scope_ok(c))
+    selected = config.config.selected_email
+    active_cred = config.get_credential(selected) if selected else None
+
+    if selected:
+        if active_cred is None:
+            active_status = f"{selected} (missing credential)"
+        elif _credential_scope_ok(active_cred):
+            active_status = f"{active_cred.email} (photos.native valid)"
+        elif not active_cred.has_token():
+            active_status = f"{active_cred.email} (missing token)"
+        else:
+            active_status = (
+                f"{active_cred.email} (invalid service: "
+                f"{_compact_service_label(active_cred.effective_service())})"
+            )
+    else:
+        active_status = "none (run: gpic creds add)"
+
+    perms_ok, perms_note = _check_config_permissions(config.config_path)
     last_run = config.load_last_run()
     resumable_count = cache.active_count()
 
-    click.echo(f"Active account: {active_email}")
-    click.echo(f"Config path: {config.config_path}")
+    click.echo(f"Active account: {active_status}")
+    click.echo(f"Accounts: {len(creds)} saved ({valid_native} photos.native valid)")
+    if config.config_path.exists():
+        perm_label = perms_note if perms_ok else f"WARNING: permissions {perms_note}"
+        click.echo(f"Config path: {config.config_path} ({perm_label})")
+    else:
+        click.echo(f"Config path: {config.config_path} (not created yet)")
+
+    overrides: list[str] = []
+    if config.config.delete_after_upload:
+        overrides.append("delete=delete_verified (deletes local files after verified upload)")
+    if config.config.proxy:
+        overrides.append(f"proxy={_redact_secrets(config.config.proxy)}")
+    if config.config.saver_mode:
+        overrides.append("quality=saver")
+    if config.config.use_quota:
+        overrides.append("quality=quota")
+    if config.config.force_upload:
+        overrides.append("force=true")
+    if config.config.recursive:
+        overrides.append("recursive=true")
+    if config.config.upload_threads:
+        overrides.append(f"threads={config.config.upload_threads}")
+    if overrides:
+        click.echo(f"Config overrides: {', '.join(overrides)}")
+
     click.echo(f"Last run: {_format_last_run(last_run)}")
+    if last_run and (
+        int(last_run.get("failed", 0) or 0) > 0
+        or int(last_run.get("cancelled", 0) or 0) > 0
+        or last_run.get("status") in ("completed_with_errors", "cancelled")
+    ):
+        failed_n = int(last_run.get("failed", 0) or 0)
+        cancelled_n = int(last_run.get("cancelled", 0) or 0)
+        click.echo(
+            f"Retry hint: Last run had {failed_n} failed, {cancelled_n} cancelled. "
+            "Re-run 'gpic upload <path>' or run 'gpic doctor' to inspect issues."
+        )
     click.echo(f"Resumable sessions: {resumable_count} ({cache.path})")
     click.echo("")
     click.echo("Common commands:")
-    if not config.config.credentials:
+    if not creds:
         click.echo("  gpic creds add")
     click.echo("  gpic upload <path>")
     click.echo("  gpic upload --dry-run -r <path>")
+    click.echo("  gpic tui [path]")
+    click.echo("  gpic doctor")
     click.echo("  gpic creds list")
     click.echo("  gpic config show")
 
@@ -248,9 +438,10 @@ def _show_status(config: ConfigManager, *, json_output: bool = False) -> None:
 )
 @click.pass_context
 def cli(ctx, quiet, no_color, log_file):
-    """Push photos and videos to Google Photos.
+    r"""Push photos and videos to Google Photos.
 
     Exit codes:
+
     \b
       0    Success
       2    Usage error
@@ -261,20 +452,21 @@ def cli(ctx, quiet, no_color, log_file):
       130  Cancelled
     """
     ctx.ensure_object(dict)
-    ctx.obj["config"] = ConfigManager()
+    ctx.obj["config"] = None
     ctx.obj["quiet"] = bool(quiet)
     ctx.obj["no_color"] = bool(no_color)
     ctx.obj["log_file"] = log_file
     if ctx.invoked_subcommand is None:
-        _show_status(ctx.obj["config"])
+        _show_status(_get_config(ctx))
 
 
 @cli.command()
 @click.option("--json", "json_output", is_flag=True, help="Output status as JSON")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
 @click.pass_context
-def status(ctx, json_output):
+def status(ctx, json_output, no_color):
     """Show offline account, config, last run, and resume status."""
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx, json_output=json_output, command="status")
     _show_status(config, json_output=json_output)
 
 
@@ -296,6 +488,297 @@ def version(json_output):
     click.echo(f"gpic v{__version__}")
 
 
+@cli.command()
+@click.option("--online", is_flag=True, help="Probe Google auth endpoint with active credential")
+@click.option("--account", default="", help="Account email to probe with --online")
+@click.option("--json", "json_output", is_flag=True, help="Output diagnostics as JSON")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
+@click.pass_context
+def doctor(ctx, online, account, json_output, no_color):
+    """Run offline (and optional --online) diagnostics on config, auth, cache, and TUI."""
+    eff_no_color = _resolve_no_color(ctx, no_color)
+    checks: list[dict[str, Any]] = []
+    config: Optional[ConfigManager] = None
+    target_cred: Optional[Credential] = None
+
+    # 1. Config file load
+    try:
+        config = ConfigManager()
+        ctx.obj["config"] = config
+        if config.config_path.exists():
+            checks.append(
+                {
+                    "name": "config_file",
+                    "status": "ok",
+                    "message": f"Loaded {config.config_path}",
+                    "hint": None,
+                }
+            )
+        else:
+            checks.append(
+                {
+                    "name": "config_file",
+                    "status": "ok",
+                    "message": f"Config file not yet created ({config.config_path})",
+                    "hint": None,
+                }
+            )
+    except (ConfigLoadError, OSError, json.JSONDecodeError, ValueError) as e:
+        bad_path = getattr(e, "config_path", None) or (get_config_dir() / CONFIG_FILE_NAME)
+        checks.append(
+            {
+                "name": "config_file",
+                "status": "error",
+                "message": f"Cannot load config file '{bad_path}': {e}",
+                "hint": f"Fix or remove '{bad_path}' and try again.",
+            }
+        )
+
+    # 2. Config permissions
+    if config is not None:
+        perms_ok, perms_note = _check_config_permissions(config.config_path)
+        checks.append(
+            {
+                "name": "config_permissions",
+                "status": "ok" if perms_ok else "warn",
+                "message": (
+                    f"{config.config_path} permissions: {perms_note}"
+                    if config.config_path.exists()
+                    else "Config file does not exist yet"
+                ),
+                "hint": None if perms_ok else f"Run: chmod 600 {config.config_path}",
+            }
+        )
+
+    # 3. Accounts & scopes
+    if config is not None:
+        creds = config.config.credentials
+        if not creds:
+            checks.append(
+                {
+                    "name": "accounts",
+                    "status": "error",
+                    "message": "No credentials stored.",
+                    "hint": "Add one with: adb logcat | grep photos.native | gpic creds add --stdin",
+                }
+            )
+        else:
+            sel = account or config.config.selected_email
+            target_cred = config.get_credential(sel) if sel else None
+            if not sel:
+                checks.append(
+                    {
+                        "name": "accounts",
+                        "status": "error",
+                        "message": f"{len(creds)} account(s) saved, but no active account is selected.",
+                        "hint": f"Set active account with: gpic creds set {creds[0].email}",
+                    }
+                )
+            elif target_cred is None:
+                checks.append(
+                    {
+                        "name": "accounts",
+                        "status": "error",
+                        "message": f"Selected account '{sel}' not found in stored credentials.",
+                        "hint": "Run: gpic creds list",
+                    }
+                )
+            elif not _credential_scope_ok(target_cred):
+                reason = (
+                    "missing Token"
+                    if not target_cred.has_token()
+                    else f"invalid service '{_compact_service_label(target_cred.effective_service())}'"
+                )
+                checks.append(
+                    {
+                        "name": "accounts",
+                        "status": "error",
+                        "message": f"Account {target_cred.email} invalid ({reason}).",
+                        "hint": _recovery_hint_for_code("auth_scope"),
+                    }
+                )
+            else:
+                bad_others = [c.email for c in creds if not _credential_scope_ok(c)]
+                if bad_others:
+                    checks.append(
+                        {
+                            "name": "accounts",
+                            "status": "warn",
+                            "message": (
+                                f"Active {target_cred.email} valid (photos.native); "
+                                f"other account(s) have invalid/incomplete credentials: {', '.join(bad_others)}"
+                            ),
+                            "hint": "Refresh invalid account(s) with: gpic creds add --stdin",
+                        }
+                    )
+                else:
+                    checks.append(
+                        {
+                            "name": "accounts",
+                            "status": "ok",
+                            "message": f"{len(creds)} account(s) saved; active {target_cred.email} (photos.native, token present)",
+                            "hint": None,
+                        }
+                    )
+
+    # 4. Resume cache
+    try:
+        cache = UploadCache()
+        active_sessions = cache.active_count()
+        checks.append(
+            {
+                "name": "resume_cache",
+                "status": "ok",
+                "message": f"{active_sessions} active resumable session(s) ({cache.path})",
+                "hint": None,
+            }
+        )
+    except Exception as e:
+        checks.append(
+            {
+                "name": "resume_cache",
+                "status": "warn",
+                "message": f"Could not inspect resume cache: {e}",
+                "hint": None,
+            }
+        )
+
+    # 5. TUI dependency
+    if "textual" in sys.modules and sys.modules["textual"] is None:
+        tui_available = False
+    else:
+        tui_available = importlib.util.find_spec("textual") is not None
+    checks.append(
+        {
+            "name": "tui_dependency",
+            "status": "ok" if tui_available else "warn",
+            "message": "textual installed (gpic tui ready)" if tui_available else "textual not installed (gpic tui unavailable)",
+            "hint": None if tui_available else "Install TUI support with: pip install 'gpic-desktop[tui]'",
+        }
+    )
+
+    # 6. Optional online auth probe
+    online_error_code = ""
+    if online:
+        if target_cred is None or not _credential_scope_ok(target_cred):
+            online_error_code = "auth_invalid"
+            checks.append(
+                {
+                    "name": "online_auth",
+                    "status": "error",
+                    "message": "Skipped online auth probe: no valid active credential.",
+                    "hint": _recovery_hint_for_code("auth_scope"),
+                }
+            )
+        else:
+            import httpx
+            from gphotos.auth import AuthManager
+            from gphotos.retry import ProtocolError
+
+            proxy_url = config.config.proxy if config is not None else ""
+            try:
+                with httpx.Client(timeout=15.0, proxy=proxy_url or None) as client:
+                    AuthManager(client, language=target_cred.language).get_bearer_token(
+                        target_cred.auth_string
+                    )
+                checks.append(
+                    {
+                        "name": "online_auth",
+                        "status": "ok",
+                        "message": f"Online auth exchange succeeded for {target_cred.email}",
+                        "hint": None,
+                    }
+                )
+            except ProtocolError as e:
+                online_error_code = e.code
+                checks.append(
+                    {
+                        "name": "online_auth",
+                        "status": "error",
+                        "message": _redact_secrets(str(e), cred=target_cred),
+                        "hint": _recovery_hint_for_code(e.code),
+                    }
+                )
+            except Exception as e:
+                online_error_code = "network"
+                checks.append(
+                    {
+                        "name": "online_auth",
+                        "status": "error",
+                        "message": _redact_secrets(str(e), cred=target_cred),
+                        "hint": _recovery_hint_for_code("network"),
+                    }
+                )
+
+    summary_counts = {
+        "ok": sum(1 for c in checks if c["status"] == "ok"),
+        "warn": sum(1 for c in checks if c["status"] == "warn"),
+        "error": sum(1 for c in checks if c["status"] == "error"),
+    }
+    has_errors = summary_counts["error"] > 0
+
+    exit_code = EXIT_SUCCESS
+    error_obj: Optional[dict[str, Optional[str]]] = None
+    if has_errors:
+        failing_names = {c["name"] for c in checks if c["status"] == "error"}
+        if "config_file" in failing_names:
+            exit_code = EXIT_USAGE_ERROR
+            err_code = "config_error"
+        elif online_error_code in {"network", "rate_limited"}:
+            exit_code = EXIT_ALL_FAILED
+            err_code = online_error_code
+        else:
+            exit_code = EXIT_CRED_ERROR
+            err_code = online_error_code or "auth_error"
+        first_err = next(c for c in checks if c["status"] == "error")
+        error_obj = {
+            "code": err_code,
+            "message": first_err["message"],
+            "hint": first_err.get("hint"),
+        }
+
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "doctor",
+                "ok": not has_errors,
+                "online": bool(online),
+                "checks": checks,
+                "summary": summary_counts,
+                "error": error_obj,
+            },
+            cred=target_cred,
+        )
+        if exit_code != EXIT_SUCCESS:
+            ctx.exit(exit_code)
+        return
+
+    console = _make_console(no_color=eff_no_color)
+    status_styles = {
+        "ok": ("OK", "green"),
+        "warn": ("WARN", "yellow"),
+        "error": ("ERROR", "red"),
+    }
+    for chk in checks:
+        label, style = status_styles.get(chk["status"], (chk["status"].upper(), ""))
+        line = Text()
+        line.append(f"[{label}] ", style=style)
+        line.append(f"{chk['name']}: {chk['message']}")
+        console.print(line)
+        if chk.get("hint"):
+            console.print(Text(f"  hint: {chk['hint']}", style="cyan"))
+
+    console.print(
+        Text(
+            f"Doctor summary: {summary_counts['ok']} ok, "
+            f"{summary_counts['warn']} warn, {summary_counts['error']} error"
+        )
+    )
+    if exit_code != EXIT_SUCCESS:
+        ctx.exit(exit_code)
+
+
 @cli.group()
 def creds():
     """Manage stored Google Photos credentials."""
@@ -304,11 +787,13 @@ def creds():
 
 @creds.command("list")
 @click.option("--json", "json_output", is_flag=True, help="Output credentials as JSON")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
 @click.pass_context
-def creds_list(ctx, json_output):
+def creds_list(ctx, json_output, no_color):
     """List stored accounts without exposing tokens or androidId."""
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx, json_output=json_output, command="creds list")
     active_email = config.config.selected_email.lower()
+    eff_no_color = _resolve_no_color(ctx, no_color)
 
     if json_output:
         _emit_json(
@@ -337,19 +822,33 @@ def creds_list(ctx, json_output):
 
     table = Table(show_header=True)
     table.add_column("Email", no_wrap=True)
-    table.add_column("Active")
-    table.add_column("Token Present")
+    table.add_column("Active", no_wrap=True)
+    table.add_column("Token Present", no_wrap=True)
     table.add_column("Service", overflow="fold")
     table.add_column("Last Used", overflow="fold")
 
     for c in config.config.credentials:
-        is_active = "yes" if c.email.lower() == active_email else ""
-        token_present = "yes" if c.has_token() else "no"
-        service = c.effective_service() or "-"
-        last_used = c.last_used or "never"
-        table.add_row(c.email, is_active, token_present, service, last_used)
+        is_active = c.email.lower() == active_email
+        raw_service = c.effective_service()
+        compact_svc = _compact_service_label(raw_service)
+        if "photos.native" in raw_service:
+            svc_cell = Text(compact_svc, style="green")
+        elif "userinfo.profile" in raw_service:
+            svc_cell = Text(compact_svc, style="red")
+        elif compact_svc == "-":
+            svc_cell = Text("-", style="yellow")
+        else:
+            svc_cell = Text(compact_svc, style="yellow")
 
-    _make_console(no_color=bool(ctx.obj.get("no_color"))).print(table)
+        table.add_row(
+            Text(c.email, style="cyan" if is_active else ""),
+            Text("yes", style="green") if is_active else Text(""),
+            Text("yes", style="green") if c.has_token() else Text("no", style="red"),
+            svc_cell,
+            Text(c.last_used or "never"),
+        )
+
+    _make_console(no_color=eff_no_color).print(table)
 
 
 @creds.command("add")
@@ -366,7 +865,7 @@ def creds_add(ctx, auth_string, stdin):
     Credentials are stored in plain text in the config file with owner-only
     permissions (0600 on Unix).
     """
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx)
 
     if auth_string:
         click.echo(
@@ -377,9 +876,18 @@ def creds_add(ctx, auth_string, stdin):
 
     if stdin:
         auth_string = sys.stdin.read().strip()
+        if not auth_string:
+            click.echo(
+                "Error: No input received on stdin. "
+                "If you piped 'adb logcat | grep photos.native', the filter did not match any line.",
+                err=True,
+            )
+            ctx.exit(EXIT_CRED_ERROR)
+            return
     elif not auth_string:
         env_auth = os.environ.get("GP_AUTH_DATA", "").strip()
         if env_auth:
+            click.echo("Reading auth string from GP_AUTH_DATA environment variable.", err=True)
             auth_string = env_auth
         else:
             auth_string = click.prompt(
@@ -387,16 +895,24 @@ def creds_add(ctx, auth_string, stdin):
             )
 
     try:
+        params = validate_auth_string(auth_string)
+        was_existing = config.get_credential(params["Email"].strip()) is not None
         cred = config.add_credential(auth_string)
     except ValueError as e:
         click.echo(f"Error: {e}", err=True)
         ctx.exit(EXIT_CRED_ERROR)
         return
 
-    click.echo(f"Added credential for {cred.email}")
+    verb = "Updated" if was_existing else "Added"
+    click.echo(f"{verb} credential for {cred.email}")
     if not config.config.selected_email:
         config.set_active(cred.email)
         click.echo("Set as active")
+    elif config.config.selected_email.lower() != cred.email.lower():
+        click.echo(
+            f"Active account remains {config.config.selected_email}. "
+            f"Switch with: gpic creds set {cred.email}"
+        )
 
 
 @creds.command("remove")
@@ -404,7 +920,8 @@ def creds_add(ctx, auth_string, stdin):
 @click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompt")
 @click.pass_context
 def creds_remove(ctx, email, yes):
-    config: ConfigManager = ctx.obj["config"]
+    """Remove a stored credential by exact email address."""
+    config = _get_config(ctx)
     cred = config.get_credential(email)
     if cred is None:
         click.echo(f"No credential matching '{email}'. Nothing removed.", err=True)
@@ -413,7 +930,12 @@ def creds_remove(ctx, email, yes):
         return
 
     if not yes:
-        click.confirm(f"Remove credential for {cred.email}?", abort=True)
+        try:
+            click.confirm(f"Remove credential for {cred.email}?", abort=True)
+        except click.Abort:
+            click.echo("Cancelled.", err=True)
+            ctx.exit(EXIT_CANCELLED)
+            return
 
     if config.remove_credential(cred.email):
         click.echo(f"Removed credential for {cred.email}")
@@ -426,7 +948,8 @@ def creds_remove(ctx, email, yes):
 @click.argument("email")
 @click.pass_context
 def creds_set(ctx, email):
-    config: ConfigManager = ctx.obj["config"]
+    """Set the active credential by exact email address."""
+    config = _get_config(ctx)
     if config.set_active(email):
         click.echo(f"Active credential set to {config.config.selected_email}")
     else:
@@ -442,10 +965,11 @@ def config_group():
 
 
 @config_group.command("show")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
 @click.pass_context
-def config_show(ctx):
+def config_show(ctx, no_color):
     """Show configuration settings and file paths."""
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx)
     cache = UploadCache()
     settings = config.settings_dict()
 
@@ -470,7 +994,7 @@ def config_show(ctx):
 @click.pass_context
 def config_get(ctx, key, json_output):
     """Get a configuration setting value."""
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx, json_output=json_output, command="config get")
     try:
         val = config.get_setting(key)
     except KeyError as e:
@@ -514,7 +1038,7 @@ def config_get(ctx, key, json_output):
 @click.pass_context
 def config_set(ctx, key, value):
     """Validate and update a configuration setting."""
-    config: ConfigManager = ctx.obj["config"]
+    config = _get_config(ctx)
     try:
         updated = config.set_setting(key, value)
     except KeyError as e:
@@ -534,7 +1058,7 @@ def config_set(ctx, key, value):
     click.echo(f"Saved to {config.config_path}")
 
 
-def _print_preflight(upload_plan: UploadPlan, err: bool) -> None:
+def _print_preflight(upload_plan: UploadPlan, err: bool, *, show_all: bool = False) -> None:
     click.echo("Preflight summary:", err=err)
     click.echo("  Roots:", err=err)
     for r in upload_plan.roots:
@@ -553,8 +1077,20 @@ def _print_preflight(upload_plan: UploadPlan, err: bool) -> None:
 
     if upload_plan.issues:
         click.echo("  Skipped inputs:", err=err)
-        for issue in upload_plan.issues:
+        shown_issues = (
+            upload_plan.issues
+            if show_all
+            else upload_plan.issues[:_PREFLIGHT_ISSUE_CAP]
+        )
+        for issue in shown_issues:
             click.echo(f"    [{issue.kind}] {issue.path}: {issue.message}", err=err)
+        remaining_issues = len(upload_plan.issues) - len(shown_issues)
+        if remaining_issues > 0:
+            click.echo(
+                f"    ... and {remaining_issues} more skipped input(s) "
+                "(pass --all/-v to show all)",
+                err=err,
+            )
 
     threads_label = (
         f"{upload_plan.threads} (auto)"
@@ -619,7 +1155,7 @@ def _format_resume_command(
     if quota:
         parts.append("--quota")
     if proxy:
-        parts.extend(["--proxy", shlex.quote(proxy)])
+        parts.extend(["--proxy", shlex.quote(_redact_secrets(proxy))])
     if sort_size:
         parts.append("--sort-size")
     parts.extend(shlex.quote(p) for p in paths)
@@ -632,6 +1168,7 @@ def _print_final_report(
     *,
     err: bool,
     no_color: bool,
+    show_all: bool = False,
 ) -> None:
     console = _make_console(err=err, no_color=no_color)
     table = Table(title="Upload Report", show_header=True)
@@ -641,18 +1178,48 @@ def _print_final_report(
     table.add_column("Delete", no_wrap=True)
     table.add_column("Reason", overflow="fold")
 
+    rows_to_show: list[FileResult] = []
+    ok_shown = 0
+    omitted_ok = 0
     for r in run_result.results:
-        if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED:
-            delete_col = "deleted" if r.deleted else "kept"
+        if r.status in ("failed", "cancelled"):
+            rows_to_show.append(r)
+        elif show_all or ok_shown < _REPORT_OK_ROW_CAP:
+            rows_to_show.append(r)
+            ok_shown += 1
         else:
-            delete_col = "-"
+            omitted_ok += 1
+
+    status_styles = {
+        "uploaded": "green",
+        "skipped": "yellow",
+        "failed": "red",
+        "cancelled": "yellow",
+    }
+
+    for r in rows_to_show:
+        if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED:
+            delete_cell = Text("deleted", style="cyan") if r.deleted else Text("kept", style="yellow")
+        else:
+            delete_cell = Text("-")
         reason_parts = [r.reason] if r.reason else []
         if r.delete_reason and r.delete_reason not in reason_parts:
             reason_parts.append(r.delete_reason)
         reason_col = "; ".join(reason_parts) or "-"
-        table.add_row(r.path, r.status, r.media_key or "-", delete_col, reason_col)
+        table.add_row(
+            Text(r.path),
+            Text(r.status, style=status_styles.get(r.status, "")),
+            Text(r.media_key, style="cyan") if r.media_key else Text("-"),
+            delete_cell,
+            Text(reason_col),
+        )
 
     console.print(table)
+    if omitted_ok > 0:
+        click.echo(
+            f"... {omitted_ok} more uploaded/skipped row(s) omitted (pass --all/-v to show all)",
+            err=err,
+        )
 
     s = run_result.summary
     click.echo(
@@ -665,14 +1232,34 @@ def _print_final_report(
     if upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED:
         deleted_items = [r for r in run_result.results if r.deleted]
         kept_items = [r for r in run_result.results if not r.deleted]
-        click.echo("Delete report:", err=err)
-        for r in deleted_items:
-            click.echo(f"  DELETED: {r.path} ({r.delete_reason})", err=err)
-        for r in kept_items:
-            click.echo(
-                f"  KEPT: {r.path} ({r.delete_reason or 'not deleted'})",
-                err=err,
-            )
+        shown_ids = {id(r) for r in rows_to_show}
+        omitted_kept = [r for r in kept_items if id(r) not in shown_ids]
+        click.echo(
+            f"Delete summary: {len(deleted_items)} deleted, {len(kept_items)} kept",
+            err=err,
+        )
+        if omitted_kept:
+            click.echo("Kept (omitted from table):", err=err)
+            for r in omitted_kept:
+                click.echo(
+                    f"  KEPT: {r.path} ({r.delete_reason or 'not deleted'})",
+                    err=err,
+                )
+
+    failed_results = [r for r in run_result.results if r.status == "failed"]
+    if failed_results:
+        seen_hints: set[str] = set()
+        hints_to_print: list[tuple[str, str]] = []
+        for r in failed_results:
+            code = r.error_code or "network"
+            hint = _recovery_hint_for_code(code)
+            if hint and hint not in seen_hints:
+                seen_hints.add(hint)
+                hints_to_print.append((code, hint))
+        if hints_to_print:
+            click.echo("Recovery hints:", err=err)
+            for code_label, hint_text in hints_to_print:
+                click.echo(f"  [{code_label}] {hint_text}", err=err)
 
     if s.album_errors:
         for err_msg in s.album_errors:
@@ -839,6 +1426,16 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
     if s.failed == 0:
         return EXIT_SUCCESS, None
 
+    failed_results = [r for r in run_result.results if r.status == "failed"]
+    first_hint = next(
+        (
+            _recovery_hint_for_code(r.error_code)
+            for r in failed_results
+            if _recovery_hint_for_code(r.error_code)
+        ),
+        None,
+    )
+
     succeeded = s.uploaded + s.skipped
     if succeeded > 0:
         return (
@@ -846,11 +1443,10 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
             {
                 "code": "partial_failure",
                 "message": f"{s.failed} of {s.total_files} file(s) failed to upload.",
-                "hint": "Inspect per-file errors in 'results' and retry failed files.",
+                "hint": first_hint or "Inspect per-file errors in 'results' and retry failed files.",
             },
         )
 
-    failed_results = [r for r in run_result.results if r.status == "failed"]
     if failed_results and all(
         r.error_code in {"auth_invalid", "auth_scope", "AUTH_ERROR"} for r in failed_results
     ):
@@ -859,7 +1455,7 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
             {
                 "code": "auth_error",
                 "message": "Authentication or authorization failed for all files.",
-                "hint": "Refresh credentials with: gpic creds add",
+                "hint": first_hint or "Refresh credentials with: gpic creds add",
             },
         )
 
@@ -868,29 +1464,33 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
         {
             "code": "all_failed",
             "message": f"All {s.failed} runnable file(s) failed to upload.",
-            "hint": "Inspect per-file errors in 'results' and check network or credentials.",
+            "hint": first_hint or "Inspect per-file errors in 'results' and check network or credentials.",
         },
     )
 
 
 @cli.command()
 @click.argument("paths", nargs=-1, required=True)
+# Selection & organization
 @click.option("-r", "--recursive", is_flag=True, default=None, help="Scan directories recursively")
-@click.option("-t", "--threads", default=None, type=int, help="Upload threads (0=auto-detect, default: auto)")
-@click.option("-f", "--force", is_flag=True, default=None, help="Upload even if file exists")
-@click.option("-d", "--delete", is_flag=True, default=None, help="Delete file after verified upload/match")
-@click.option("-a", "--album", default="", help="Add to album (use AUTO for folder-based)")
-@click.option("--account", default="", help="Account email to use (defaults to active account)")
-@click.option("--saver", is_flag=True, default=None, help="Storage saver mode (mimics Pixel 2)")
-@click.option("--quota", is_flag=True, default=None, help="Use storage quota (mimics Pixel 8)")
-@click.option("--proxy", default=None, help="HTTP proxy URL")
-@click.option("--json", "json_output", is_flag=True, help="Output one JSON summary document on stdout")
-@click.option("--json-lines", is_flag=True, help="Output newline-delimited JSON event objects on stdout")
+@click.option("-a", "--album", default="", metavar="NAME", help="Add to album (or AUTO for folder-based)")
+@click.option("--account", default="", metavar="EMAIL", help="Account email to use (default: active account)")
 @click.option("--sort-size", is_flag=True, help="Process largest files first")
-@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts")
+# Transfer, quality & policy
+@click.option("-t", "--threads", default=None, type=int, metavar="N", help="Upload threads (0..32, 0=auto)")
+@click.option("-f", "--force", is_flag=True, default=None, help="Upload even if file already exists")
+@click.option("-d", "--delete", is_flag=True, default=None, help="Delete local file after verified upload/match")
+@click.option("--saver", is_flag=True, default=None, help="Storage saver quality (mimics Pixel 2)")
+@click.option("--quota", is_flag=True, default=None, help="Use storage quota (mimics Pixel 8)")
+@click.option("--proxy", default=None, metavar="URL", help="HTTP/SOCKS proxy URL")
+# Execution & output
 @click.option("--dry-run", is_flag=True, help="Show plan and exit without network calls or deletions")
+@click.option("-y", "--yes", is_flag=True, help="Skip confirmation prompts")
+@click.option("-v", "--verbose", "--all", "show_all", is_flag=True, help="Show all report rows and skipped inputs")
 @click.option("-q", "--quiet", is_flag=True, help="Suppress progress output; show errors only")
 @click.option("--no-color", is_flag=True, help="Disable ANSI colors and live terminal UI")
+@click.option("--json", "json_output", is_flag=True, help="Output one JSON summary document on stdout")
+@click.option("--json-lines", is_flag=True, help="Output newline-delimited JSON event objects on stdout")
 @click.option(
     "--log-file",
     default=None,
@@ -899,13 +1499,14 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
 )
 @click.pass_context
 def upload(
-    ctx, paths, recursive, threads, force, delete, album, account,
-    saver, quota, proxy, json_output, json_lines, sort_size, yes, dry_run,
-    quiet, no_color, log_file,
+    ctx, paths, recursive, album, account, sort_size,
+    threads, force, delete, saver, quota, proxy,
+    dry_run, yes, show_all, quiet, no_color, json_output, json_lines, log_file,
 ):
-    """Upload media files and directories to Google Photos.
+    r"""Upload media files and directories to Google Photos.
 
     Exit codes:
+
     \b
       0    Success
       2    Usage error
@@ -919,13 +1520,37 @@ def upload(
     started_mono = time.monotonic()
 
     eff_quiet = bool(quiet or ctx.obj.get("quiet"))
-    eff_no_color = bool(no_color or ctx.obj.get("no_color") or os.environ.get("NO_COLOR"))
+    eff_no_color = _resolve_no_color(ctx, no_color)
     eff_log_file = log_file or ctx.obj.get("log_file")
     json_mode = bool(json_output or json_lines)
 
-    config: ConfigManager = ctx.obj["config"]
     upload_cred: Optional[Credential] = None
-    resolved_account: Optional[str] = account or config.config.selected_email or None
+    resolved_account: Optional[str] = account or None
+
+    try:
+        config = ctx.obj.get("config") or ConfigManager()
+        ctx.obj["config"] = config
+    except (ConfigLoadError, OSError, json.JSONDecodeError, ValueError) as e:
+        config_path = getattr(e, "config_path", None) or (get_config_dir() / CONFIG_FILE_NAME)
+        msg = f"{e}"
+        hint = f"Fix or remove '{config_path}' and try again."
+        click.echo(f"Error: {msg}\n{hint}", err=True)
+        if json_output:
+            _emit_json(
+                _build_upload_envelope(
+                    ok=False,
+                    started_at=started_at,
+                    duration_ms=int(round((time.monotonic() - started_mono) * 1000)),
+                    account=resolved_account,
+                    totals=_empty_totals(),
+                    results=[],
+                    error={"code": "usage_error", "message": msg, "hint": hint},
+                )
+            )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    resolved_account = account or config.config.selected_email or None
 
     try:
         sink = _EventSink(
@@ -1020,6 +1645,21 @@ def upload(
             )
             return
 
+        if saver and quota:
+            msg = "--saver and --quota cannot be used together."
+            click.echo(f"Error: {msg}", err=True)
+            _finish(
+                exit_code=EXIT_USAGE_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "usage_error",
+                    "message": msg,
+                    "hint": "Pass at most one of --saver or --quota.",
+                },
+            )
+            return
+
         if not config.config.credentials:
             msg = "No credentials found. Add one with: gpic creds add"
             click.echo(msg, err=True)
@@ -1088,8 +1728,8 @@ def upload(
 
         eff_recursive = config.config.recursive if recursive is None else recursive
         eff_threads = config.config.upload_threads if threads is None else threads
-        if eff_threads < 0:
-            msg = "--threads must be 0 (auto) or positive."
+        if eff_threads < 0 or eff_threads > 32:
+            msg = "--threads must be between 0 (auto) and 32."
             click.echo(f"Error: {msg}", err=True)
             _finish(
                 exit_code=EXIT_USAGE_ERROR,
@@ -1098,7 +1738,7 @@ def upload(
                 error={
                     "code": "usage_error",
                     "message": msg,
-                    "hint": "Pass -t 0 for auto-detect or a positive integer.",
+                    "hint": "Pass -t 0 for auto-detect or an integer between 1 and 32.",
                 },
             )
             return
@@ -1111,6 +1751,21 @@ def upload(
         else:
             eff_saver = bool(saver)
             eff_quota = bool(quota)
+        if eff_saver and eff_quota:
+            msg = "--saver and --quota cannot be used together."
+            click.echo(f"Error: {msg}", err=True)
+            _finish(
+                exit_code=EXIT_USAGE_ERROR,
+                totals=_empty_totals(),
+                results=[],
+                error={
+                    "code": "usage_error",
+                    "message": msg,
+                    "hint": "Pass at most one of --saver or --quota.",
+                },
+            )
+            return
+
         eff_proxy = config.config.proxy if proxy is None else proxy
         delete_policy = DeletePolicy.DELETE_VERIFIED if eff_delete else DeletePolicy.KEEP
 
@@ -1172,7 +1827,7 @@ def upload(
         )
 
         if not eff_quiet:
-            _print_preflight(upload_plan, err=json_mode)
+            _print_preflight(upload_plan, err=json_mode, show_all=show_all)
             if sort_size:
                 click.echo("Sorting: largest files first", err=json_mode)
 
@@ -1204,20 +1859,20 @@ def upload(
             elif not yes and _is_interactive_tty():
                 click.confirm("Proceed with upload?", default=True, abort=True, err=json_mode)
         except click.Abort:
-            if json_mode:
-                _finish(
-                    exit_code=EXIT_CANCELLED,
-                    totals=_empty_totals(upload_plan.total_files, upload_plan.total_bytes),
-                    results=[],
-                    error={
-                        "code": "cancelled",
-                        "message": "Upload aborted before start (confirmation declined or non-interactive without --yes).",
-                        "hint": "Pass -y/--yes to skip confirmation prompts.",
-                    },
-                    account_email=upload_plan.account_email,
-                )
-                return
-            raise
+            if not json_mode and not eff_quiet:
+                click.echo("Upload cancelled.", err=True)
+            _finish(
+                exit_code=EXIT_CANCELLED,
+                totals=_empty_totals(upload_plan.total_files, upload_plan.total_bytes),
+                results=[],
+                error={
+                    "code": "cancelled",
+                    "message": "Upload aborted before start (confirmation declined or non-interactive without --yes).",
+                    "hint": "Pass -y/--yes to skip confirmation prompts.",
+                },
+                account_email=upload_plan.account_email,
+            )
+            return
 
         config.mark_used(upload_cred.email)
 
@@ -1230,8 +1885,10 @@ def upload(
             sigint_count += 1
             if sigint_count > 1:
                 sys.stderr.write("\nForce quitting...\n")
-                os._exit(1)
+                sys.stderr.flush()
+                raise _ForceQuitSignal()
             sys.stderr.write("\nCancelling... (press Ctrl+C again to force quit)\n")
+            sys.stderr.flush()
             cancel_token.cancel()
 
         signal.signal(signal.SIGINT, _on_sigint)
@@ -1309,7 +1966,30 @@ def upload(
                     cancel_token=cancel_token,
                     manager_cls=UploadManager,
                 )
+        except _ForceQuitSignal:
+            if use_live:
+                try:
+                    display_console.show_cursor(True)
+                except Exception:
+                    pass
+            _finish(
+                exit_code=EXIT_CANCELLED,
+                totals=_empty_totals(upload_plan.total_files, upload_plan.total_bytes),
+                results=[],
+                error={
+                    "code": "cancelled",
+                    "message": "Force quit by user.",
+                    "hint": "Re-run the upload command to resume from cached progress.",
+                },
+                account_email=upload_plan.account_email,
+            )
+            return
         finally:
+            if use_live:
+                try:
+                    display_console.show_cursor(True)
+                except Exception:
+                    pass
             signal.signal(signal.SIGINT, previous_sigint)
 
         _save_last_run(config, run_result, upload_plan=upload_plan)
@@ -1319,6 +1999,7 @@ def upload(
                 upload_plan,
                 err=json_mode,
                 no_color=eff_no_color,
+                show_all=show_all,
             )
 
         if run_result.cancelled and not eff_quiet:
@@ -1369,18 +2050,28 @@ def upload(
 @cli.command()
 @click.argument("paths", nargs=-1, required=False)
 @click.option("-r", "--recursive", is_flag=True, default=None, help="Scan directories recursively")
-@click.option("-t", "--threads", default=None, type=int, help="Upload threads (0=auto-detect, default: auto)")
+@click.option("-t", "--threads", default=None, type=int, help="Upload threads (0..32, 0=auto)")
 @click.option("-a", "--album", default="", help="Add to album (use AUTO for folder-based)")
 @click.option("--account", default="", help="Account email to use (defaults to active account)")
 @click.option("--saver", is_flag=True, default=None, help="Storage saver mode (mimics Pixel 2)")
 @click.option("--quota", is_flag=True, default=None, help="Use storage quota (mimics Pixel 8)")
-@click.option("--force", is_flag=True, default=None, help="Upload even if file exists")
+@click.option("-f", "--force", is_flag=True, default=None, help="Upload even if file exists")
 @click.option("-d", "--delete", is_flag=True, default=None, help="Delete file after verified upload/match")
 @click.option("--proxy", default=None, help="HTTP proxy URL")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
 @click.option("-y", "--yes", is_flag=True, help="When non-interactive with PATHS, fall back to plain line upload")
 @click.pass_context
-def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, delete, proxy, yes):
+def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, delete, proxy, no_color, yes):
     """Launch interactive terminal UI for queue, plan, and live upload progress."""
+    if saver and quota:
+        click.echo("Error: --saver and --quota cannot be used together.", err=True)
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+    if threads is not None and (threads < 0 or threads > 32):
+        click.echo("Error: --threads must be between 0 (auto) and 32.", err=True)
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
     term_val = os.environ.get("TERM", "").strip().lower()
     is_dumb = term_val == "dumb"
     is_tty = _is_interactive_tty()
@@ -1432,8 +2123,9 @@ def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, del
         ctx.exit(EXIT_USAGE_ERROR)
         return
 
+    config = _get_config(ctx)
     exit_code = run_tui(
-        config=ctx.obj["config"],
+        config=config,
         paths=list(paths),
         recursive=recursive,
         threads=threads,

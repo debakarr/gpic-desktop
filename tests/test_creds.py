@@ -304,3 +304,86 @@ def test_upload_account_flag_does_not_mutate_active_and_updates_last_used(
     last_used_b = reloaded.get_credential("b@example.com").last_used
     assert last_used_b != ""
     datetime.fromisoformat(last_used_b)
+
+
+def test_auth_manager_403_bad_authentication_maps_to_auth_invalid():
+    import httpx
+    from gphotos.auth import AuthManager
+    from gphotos.retry import ProtocolError
+
+    def _make_mgr(status: int, body: str) -> AuthManager:
+        client = httpx.Client(
+            transport=httpx.MockTransport(
+                lambda req: httpx.Response(status, text=body)
+            )
+        )
+        return AuthManager(client)
+
+    with pytest.raises(ProtocolError) as exc_bad:
+        _make_mgr(403, "Error=BadAuthentication\n").get_bearer_token(make_auth())
+    assert exc_bad.value.code == "auth_invalid"
+
+    with pytest.raises(ProtocolError) as exc_scope:
+        _make_mgr(403, "Error=Forbidden\n").get_bearer_token(make_auth())
+    assert exc_scope.value.code == "auth_scope"
+
+    with pytest.raises(ProtocolError) as exc_401:
+        _make_mgr(401, "Unauthorized").get_bearer_token(make_auth())
+    assert exc_401.value.code == "auth_invalid"
+
+
+def test_creds_add_feedback_env_update_second_account_and_empty_stdin(
+    runner: CliRunner, cfg_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # 1. Empty --stdin prints photos.native filter hint
+    res_empty = runner.invoke(cli, ["creds", "add", "--stdin"], input="   \n")
+    assert res_empty.exit_code == 3
+    assert "photos.native" in res_empty.stderr
+    assert "stdin" in res_empty.stderr.lower()
+
+    # 2. GP_AUTH_DATA env var announcement
+    monkeypatch.setenv("GP_AUTH_DATA", make_auth(email="alice@example.com"))
+    res_env = runner.invoke(cli, ["creds", "add"])
+    assert res_env.exit_code == 0
+    assert "GP_AUTH_DATA" in res_env.stderr
+    assert "Added credential for alice@example.com" in res_env.stdout
+    assert "Set as active" in res_env.stdout
+    _assert_no_secrets(res_env)
+    monkeypatch.delenv("GP_AUTH_DATA", raising=False)
+
+    # 3. Re-adding same email distinguishes Updated vs Added
+    res_upd = runner.invoke(
+        cli, ["creds", "add", "--stdin"], input=make_auth(email="alice@example.com")
+    )
+    assert res_upd.exit_code == 0
+    assert "Updated credential for alice@example.com" in res_upd.stdout
+    _assert_no_secrets(res_upd)
+
+    # 4. Adding a second account notes active account remains + gpic creds set hint
+    res_second = runner.invoke(
+        cli, ["creds", "add", "--stdin"], input=make_auth(email="bob@example.com")
+    )
+    assert res_second.exit_code == 0
+    assert "Added credential for bob@example.com" in res_second.stdout
+    assert "Active account remains alice@example.com" in res_second.stdout
+    assert "gpic creds set bob@example.com" in res_second.stdout
+    _assert_no_secrets(res_second)
+
+
+def test_creds_list_compact_service_and_help_docstrings(runner: CliRunner, cfg_path: Path):
+    mgr = ConfigManager(cfg_path)
+    mgr.add_credential(make_auth(email="alice@example.com"))
+    mgr.set_active("alice@example.com")
+
+    res = runner.invoke(cli, ["creds", "list", "--no-color"])
+    assert res.exit_code == 0
+    assert "photos.native" in res.stdout
+    assert "oauth2:https://www.googleapis.com/auth/photos.native" not in res.stdout
+
+    res_remove_help = runner.invoke(cli, ["creds", "remove", "--help"])
+    assert res_remove_help.exit_code == 0
+    assert "Remove" in res_remove_help.stdout
+
+    res_set_help = runner.invoke(cli, ["creds", "set", "--help"])
+    assert res_set_help.exit_code == 0
+    assert "active" in res_set_help.stdout.lower()

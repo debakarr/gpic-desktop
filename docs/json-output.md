@@ -81,7 +81,7 @@ Emits a single JSON document with `schema_version: 1`:
   - `cancelled` (`int`): Files cancelled before completion.
   - `deleted` (`int`): Local files safely deleted after verification.
   - `bytes` (`int`): Total bytes across runnable files.
-- `results` (`array[object]`): Per-file outcomes:
+- `results` (`array[object]`): Per-file outcomes (always complete in `--json` mode; terminal table output caps `uploaded`/`skipped` rows at 25 unless `--all` / `-v` / `--verbose` is passed):
   - `path` (`string`): Absolute path of the file.
   - `status` (`string`): `"uploaded"`, `"skipped"`, `"failed"`, or `"cancelled"`.
   - `media_key` (`string | null`): Google Photos media key when available.
@@ -194,6 +194,35 @@ Offline summary of active account, config/cache paths, last run, and resumable s
   "last_run": null,
   "resumable_sessions": 0,
   "resume_cache_path": "/path/to/upload_cache.json"
+}
+```
+
+---
+
+## `gpic doctor --json`
+
+Runs offline diagnostics (`config_file`, `config_permissions`, `accounts`, `resume_cache`, `tui_dependency`) and an optional `--online` auth-exchange probe (`online_auth`). Exits `0` when zero checks have `status: "error"`, or non-zero (`2`, `3`, or `6`) otherwise.
+
+```json
+{
+  "schema_version": 1,
+  "command": "doctor",
+  "ok": true,
+  "online": false,
+  "checks": [
+    {
+      "name": "config_file",
+      "status": "ok",
+      "message": "Loaded /path/to/config.json",
+      "hint": null
+    }
+  ],
+  "summary": {
+    "ok": 5,
+    "warn": 0,
+    "error": 0
+  },
+  "error": null
 }
 ```
 
