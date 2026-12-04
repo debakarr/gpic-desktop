@@ -4,6 +4,18 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.3.1] - 2026-12-04
+
+### Improved
+- **CLI & `RichUploadDisplay` UX**:
+  - Track newly transferred bytes for live speed and ETA, escape Rich markup in filenames and `[retry N]` tags, key file progress bars by full path, repaint on completion, and scale filename columns dynamically at 80 cols.
+  - Added `gpic doctor` (`--online`, `--json`), upgraded offline `gpic status` (account scope & `0600` config checks, overrides, retry hints), capped large final/preflight reports with `--all`/`-v`, added `CoreErrorCode` recovery hints, and classified `/auth` HTTP 403 `BadAuthentication` as `auth_invalid`.
+  - Redacted `--proxy` credentials in cancel resume commands, fixed `\b` help docstrings, guarded corrupt `config.json` on `--help`/`version`, unified exit code `130` on declined confirm & double-SIGINT, rejected `--saver`+`--quota`, and expanded `~` in `core.scan()`.
+- **Textual TUI Overhaul**:
+  - Fixed `#plan-quality` collapse, `80x24` Run/Queue button clipping, full-width progress bar, and footer truncation; restored `Tab`/`Shift+Tab` focus and safe `Keep Files`/`Cancel` default modal focus; switched tabs via `1–5`/`[`/`]`; removed global `Space` hijack.
+  - Added `DirectoryTree` browse modal (`b`), off-thread scanning, live byte speed/ETA ticker, search & filter counts, inline account validation + remove confirmation, and selected-row History retry.
+- **Documentation**: Updated `README.md` and recaptured CLI/TUI SVG screenshots.
+
 ## [0.3.0] - 2026-12-02
 
 ### Added
