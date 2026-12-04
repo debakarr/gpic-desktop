@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/tui-hero.svg" alt="gpic interactive Textual TUI showing offline Plan view with account, album mode, quality, threads, and queued files" width="100%">
+  <img src="docs/images/tui-hero.svg" alt="gpic interactive Textual TUI showing offline Plan view with account, album mode, visible quality dropdown, threads, and queued files" width="100%">
 </p>
 
 <table>
@@ -66,15 +66,15 @@ Strict `--json` and `--json-lines` (`schema_version: 1`) with clean stdout/stder
 <td width="50%" valign="top">
 
 ### Interactive TUI (`gpic tui`)
-<img src="docs/images/tui-run.svg" alt="gpic TUI Run pane showing live progress bar, status filters, completed/skipped/failed rows, and event log" width="100%">
-<br><sub>Queue, Plan, Run, Accounts, and History tabs built directly on <code>gphotos.core</code>, with status filters, persistent results, clipboard error copy, and one-key retry of failed files.</sub>
+<img src="docs/images/tui-run.svg" alt="gpic TUI Run pane showing full-width byte progress bar, live filter counts, search box, color-coded statuses, and error recovery hint" width="100%">
+<br><sub>Queue, Plan, Run, Accounts, and History tabs built on <code>gphotos.core</code>, with full-width byte progress, live speed/ETA, filter counts, search, inline account validation, safe delete modal, recovery hints, and one-key retry.</sub>
 
 </td>
 <td width="50%" valign="top">
 
-### Offline status & preflight
-<img src="docs/images/cli-status-preflight.svg" alt="gpic status and gpic upload --dry-run preflight output" width="100%">
-<br><sub><code>gpic status</code> and <code>gpic upload --dry-run</code> inspect active account, resumable sessions, roots, unsupported sidecars, auto-threads, albums, and delete policy with zero network calls.</sub>
+### Offline status, preflight & doctor
+<img src="docs/images/cli-status-preflight.svg" alt="gpic status, gpic upload --dry-run preflight, and gpic doctor diagnostics output" width="100%">
+<br><sub><code>gpic status</code>, <code>gpic upload --dry-run</code>, and <code>gpic doctor</code> inspect account <code>photos.native</code> validity, <code>0600</code> config permissions, resumable sessions, roots, auto-threads, and albums offline (plus optional <code>--online</code> auth probe).</sub>
 
 </td>
 </tr>
@@ -82,15 +82,15 @@ Strict `--json` and `--json-lines` (`schema_version: 1`) with clean stdout/stder
 <td width="50%" valign="top">
 
 ### Verified upload report
-<img src="docs/images/cli-report.svg" alt="gpic final Rich Upload Report table showing uploaded, skipped, failed, and deleted rows with media keys" width="100%">
-<br><sub>Rich report table with per-file status, Google Photos media key, local delete outcome, and exact reason, plus totals and a per-file delete audit when <code>-d/--delete</code> is enabled.</sub>
+<img src="docs/images/cli-report.svg" alt="gpic final Rich Upload Report table showing semantic-colored uploaded, skipped, failed, and deleted rows with recovery hints" width="100%">
+<br><sub>Semantic-colored Rich report table with Google Photos media keys, local delete audit (<code>-d/--delete</code>), deduped recovery hints (<code>BadAuthentication</code>, <code>CoreErrorCode</code>), and capped 25-row summaries (pass <code>--all</code> / <code>-v</code> for all rows).</sub>
 
 </td>
 <td width="50%" valign="top">
 
 ### Script-ready JSON & credentials
-<img src="docs/images/cli-json.svg" alt="gpic creds list table and gpic upload --json output with exit code 0" width="100%">
-<br><sub><code>gpic creds list</code> never leaks tokens or <code>androidId</code>; <code>--json</code> and <code>--json-lines</code> emit structured <code>schema_version: 1</code> output on <code>stdout</code> while human logs stay on <code>stderr</code>.</sub>
+<img src="docs/images/cli-json.svg" alt="gpic creds list table with photos.native service badge, gpic doctor --json, and gpic upload --json output" width="100%">
+<br><sub><code>gpic creds list</code> uses semantic status colors and a compact service column without ever leaking tokens or <code>androidId</code>; <code>--json</code> and <code>--json-lines</code> emit <code>schema_version: 1</code> output on <code>stdout</code> while human logs stay on <code>stderr</code>.</sub>
 
 </td>
 </tr>
@@ -123,7 +123,7 @@ Large uploads resume from byte offset via `Content-Range` (24-hour cache), batch
 <td width="33%" valign="top">
 
 #### Credential Hardening
-Hidden-input default prompt, `--stdin` piping, strict `photos.native` scope validation (rejecting `userinfo.profile`), `0600` config permissions, and redacted logs.
+Hidden-input default prompt, `--stdin` piping, strict `photos.native` scope validation (rejecting `userinfo.profile`), `0600` config permissions checked by `status`/`doctor`, and secret/proxy redaction everywhere.
 
 </td>
 <td width="33%" valign="top">
@@ -146,11 +146,15 @@ Shares the [`gpic-core`](https://github.com/debakarr/gpic-core) protocol contrac
 Every command supports predictable exit codes, `--no-color`, `--quiet`, `--log-file`, and machine-readable JSON on `stdout` (with preflight, progress, and tables kept strictly on `stderr`).
 
 ```bash
-# Offline health check
+# Offline health check & diagnostics
 gpic status
+gpic doctor                # add --online to probe auth token exchange
 
 # Preview scan, auto-threads, albums, and skipped inputs without touching the network
 gpic upload --dry-run -r -a AUTO ./DJI_Trip
+
+# Upload and show every report row & skipped input (bypasses 25-row / 10-issue cap)
+gpic upload --all -r -a AUTO ./DJI_Trip
 
 # Scripted upload with single JSON summary on stdout
 gpic upload --json -y -r -a AUTO ./DJI_Trip
@@ -166,7 +170,7 @@ gpic config set threads 4
 gpic config set quality original
 
 # Launch the interactive Textual TUI (requires gpic[tui])
-gpic tui -r -a AUTO ./DJI_Trip
+gpic tui -r -f -a AUTO ./DJI_Trip
 ```
 
 | Exit code | Meaning |
@@ -177,9 +181,26 @@ gpic tui -r -a AUTO ./DJI_Trip
 | `4` | No runnable files (missing, unreadable, or unsupported inputs) |
 | `5` | Partial failure (some files uploaded or skipped, at least one failed) |
 | `6` | All runnable files failed |
-| `130` | Cancelled by `SIGINT` or declined confirmation |
+| `130` | Cancelled by `Ctrl-C` (`SIGINT`) or declined confirmation |
+
+Failures mapped to `BadAuthentication` or canonical `gpic-core` error codes (`auth_invalid`, `auth_scope`, `rate_limited`, `upload_expired`, `media_rejected`, `no_media_key`, `network`, `cancelled`, `partial`) include actionable recovery hints in CLI reports, JSON envelopes, `gpic doctor`, and TUI Run details. When an upload is cancelled mid-run, the suggested resume command automatically redacts any `--proxy` credentials.
 
 Run `gpic --help` or `gpic upload --help` for every option, and see [docs/json-output.md](docs/json-output.md) for the full `schema_version: 1` JSON and NDJSON specification.
+
+### Interactive TUI controls (`gpic tui`)
+
+The Textual TUI mirrors CLI flags (`-r`, `-t`, `-a`, `--account`, `--saver`, `--quota`, `-f/--force`, `-d/--delete`, `--proxy`) and adds live byte speed & ETA, filter counts (`All`, `Active`, `Done`, `Skipped`, `Failed`), path/filename search, inline `photos.native` credential validation on the Accounts tab, and a safe `ConfirmDeleteModal` (defaulting to Cancel) before any `DELETE_VERIFIED` run.
+
+| Key | Action |
+|-----|--------|
+| `1`–`5` / `[` `]` | Switch tabs (`Queue`, `Plan`, `Run`, `Accounts`, `History`) |
+| `Tab` / `Shift+Tab` | Move focus between fields, buttons, and modals |
+| `Esc` | Blur focused input or close active modal |
+| `a` / `b` | Focus add-path input / Browse folders (`Queue`) |
+| `s` | Start upload (from `Queue` or `Plan`) |
+| `c` | Cancel active upload (opens confirmation modal) |
+| `r` | Reload failed/cancelled files into `Queue` for retry |
+| `?` / `q` | Toggle shortcut help / Quit (confirms if upload active; never deletes on quit) |
 
 ## Under the hood
 
@@ -263,7 +284,7 @@ uv build   # outputs dist/gpic_desktop-0.3.0-py3-none-any.whl and dist/gpic_desk
 
 - **No analytics or telemetry.** Talks only to Google Photos endpoints (`android.googleapis.com/auth`, `photos.googleapis.com`, `photosdata-pa.googleapis.com`).
 - **Owner-only credential storage.** Credentials live in `config.json` (`~/.config/gpic/config.json` on Linux, `~/Library/Application Support/gpic/config.json` on macOS, `%APPDATA%\gpic\config.json` on Windows) created with `0600` permissions on Unix. Remove credentials on shared machines with `gpic creds remove <email>`.
-- **Secret redaction everywhere.** Tokens, `androidId`, `Bearer` headers, full auth strings, and proxy passwords are scrubbed from CLI output, TUI tables, JSON envelopes, and `--log-file` NDJSON streams.
+- **Secret redaction everywhere.** Tokens, `androidId`, `Bearer` headers, full auth strings, and proxy passwords are scrubbed from CLI output, cancel resume commands, TUI tables, JSON envelopes, and `--log-file` NDJSON streams.
 - **Unofficial API notice.** `gpic` uses the reverse-engineered internal Google Photos mobile API rather than the official Library API. Google can change or restrict it at any time; use at your own risk.
 
 ## Documentation
