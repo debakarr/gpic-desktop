@@ -4,6 +4,21 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.4.0] - 2026-12-10
+
+### Added
+- **Native macOS Application (`GPic.app`)**:
+  - Built a native Swift 6 / SwiftUI + AppKit desktop app (`macos/`, design tokens in `macos/DESIGN.md`) coexisting alongside the CLI and interactive Textual TUI (`gpic tui`).
+  - Features translucent `NavigationSplitView` sidebar (`Queue`, `Transfers`, `History`, `Accounts`, `Diagnostics`), unified toolbar with search, collapsible right Plan Inspector (`Original` / `Saver` / `Quota`, auto/custom threads, `-r` subfolders, albums, safe delete), thumbnail grid/table with `Space` Quick Look, live NDJSON transfer telemetry (speed, ETA, filter chips, recovery hints), masked `SecureField` account onboarding (`--stdin`), `gpic doctor` panel, native `Settings` (`⌘,`), `MenuBarExtra`, `NSOpenPanel`, and Finder/Dock drag-and-drop.
+  - Added `./macos/scripts/build_app.sh` to build, bundle `GPic.icns` + `Info.plist`, link against the active host macOS SDK (deployment target macOS 14.0), and ad-hoc codesign `macos/build/GPic.app`, plus `GPicCore` unit test suite (20 tests).
+- **CLI Bridge Commands**:
+  - Added `gpic history [--limit N] [--json]`, `gpic config show --json`, and `gpic ui [PATHS...]` (discovers `GPIC_APP_PATH`, `/Applications/GPic.app`, `~/Applications/GPic.app`, or `macos/build/GPic.app`).
+
+### Fixed
+- **macOS 26/27 Inspector Hit-Testing & History Tab Stability**:
+  - Linked `GPic.app` against the active macOS SDK via `-Xlinker -platform_version` in `build_app.sh` so SwiftPM no longer stamps `LC_BUILD_VERSION.sdk = 14.0`, fixing the AppKit legacy `ScrollView` clip-view double-offset that shifted inspector checkbox targets and blocked clicks on the first segment (`Original` / `None`).
+  - Replaced nested `HSplitView` inside `HistoryView` with `HStack` + `Divider` to prevent an AppKit Auto Layout update-constraints loop crash when switching from `Queue` to `History`.
+
 ## [0.3.1] - 2026-12-04
 
 ### Improved

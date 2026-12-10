@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pypi.org/project/gpic-desktop/"><img alt="PyPI" src="https://img.shields.io/pypi/v/gpic-desktop?style=flat-square&logo=pypi&logoColor=white"></a>
   <img alt="macOS SwiftUI" src="https://img.shields.io/badge/macOS-SwiftUI%20App-0071e3?style=flat-square&logo=apple&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white">
   <img alt="Click + Rich + Textual" src="https://img.shields.io/badge/CLI%20%2B%20TUI-Click%20%7C%20Rich%20%7C%20Textual-0f766e?style=flat-square">
@@ -294,12 +295,24 @@ gpic upload --dry-run -r -a AUTO ./DJI_Trip
 gpic upload -r -a AUTO ./DJI_Trip
 ```
 
-### Build & launch the native macOS app (`GPic.app`)
+### Install or build the native macOS app (`GPic.app`)
 
-Requires macOS 14+ and Swift 6 (Xcode or Command Line Tools):
+Requires macOS 14+ and `gpic-desktop` installed in `PATH` (or configured under `Settings → CLI Runtime`). `gpic ui` checks `GPIC_APP_PATH`, `/Applications/GPic.app`, `~/Applications/GPic.app`, and `macos/build/GPic.app`.
+
+**Option A — Prebuilt Apple Silicon app (GitHub Releases):**
+
+Download `GPic-0.4.0-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
 
 ```bash
-# Build, bundle GPic.icns + Info.plist, and ad-hoc codesign macos/build/GPic.app
+unzip GPic-0.4.0-macos-arm64.zip -d /Applications
+xattr -dr com.apple.quarantine /Applications/GPic.app
+gpic ui ./DJI_Trip
+```
+
+**Option B — Build from source (requires Xcode / Swift 6):**
+
+```bash
+# Build against the active macOS SDK (deployment target 14.0), bundle GPic.icns + Info.plist, and ad-hoc codesign
 ./macos/scripts/build_app.sh
 
 # Launch directly or via the CLI
@@ -321,20 +334,24 @@ uv build
 
 ## Downloads
 
-Prebuilt Python wheel (`.whl`) and source distribution (`.tar.gz`) archives are attached to each [GitHub Release](https://github.com/debakarr/gpic-desktop/releases).
+Prebuilt artifacts are attached to each [GitHub Release](https://github.com/debakarr/gpic-desktop/releases) (and Python packages are published to [PyPI](https://pypi.org/project/gpic-desktop/)):
 
-Install directly from a downloaded release artifact:
+- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.4.0-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
+- **Python CLI / TUI:** `gpic_desktop-0.4.0-py3-none-any.whl` and `gpic_desktop-0.4.0.tar.gz`
+
+Install directly from a downloaded Python release artifact:
 
 ```bash
-pip install gpic_desktop-0.3.1-py3-none-any.whl
+pip install gpic_desktop-0.4.0-py3-none-any.whl
 # or with TUI extras
-pip install "gpic_desktop-0.3.1-py3-none-any.whl[tui]"
+pip install "gpic_desktop-0.4.0-py3-none-any.whl[tui]"
 ```
 
 Build locally from source:
 
 ```bash
-uv build   # outputs dist/gpic_desktop-0.3.1-py3-none-any.whl and dist/gpic_desktop-0.3.1.tar.gz
+uv build                        # outputs dist/gpic_desktop-0.4.0-py3-none-any.whl and dist/gpic_desktop-0.4.0.tar.gz
+./macos/scripts/build_app.sh    # outputs macos/build/GPic.app
 ```
 
 ## Security and privacy
