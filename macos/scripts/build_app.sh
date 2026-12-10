@@ -19,9 +19,20 @@ MACOS_BIN_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 echo "==> Building release binary via SwiftPM..."
-swift build -c release --package-path "$MACOS_DIR"
+# SwiftPM's swiftc -> clang --sysroot link step omits SDKSettings.json and stamps
+# LC_BUILD_VERSION.sdk = 14.0, which triggers a macOS 26/27 AppKit legacy ScrollView
+# clip-view double-offset bug in .inspector (shifting checkbox hit targets by ~52pt
+# and swallowing clicks on the first segment of segmented Pickers). Pass the active
+# macOS SDK version explicitly to ld while keeping deployment target 14.0.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || true)"
+SWIFT_LINKER_ARGS=()
+if [[ -n "$SDK_VERSION" ]]; then
+  echo "==> Linking with macOS SDK ${SDK_VERSION} (deployment target 14.0)..."
+  SWIFT_LINKER_ARGS=(-Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$SDK_VERSION")
+fi
+swift build -c release "${SWIFT_LINKER_ARGS[@]}" --package-path "$MACOS_DIR"
 
-BIN_DIR="$(swift build -c release --show-bin-path --package-path "$MACOS_DIR")"
+BIN_DIR="$(swift build -c release "${SWIFT_LINKER_ARGS[@]}" --show-bin-path --package-path "$MACOS_DIR")"
 BIN_PATH="$BIN_DIR/$APP_NAME"
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "Error: built binary not found at $BIN_PATH" >&2

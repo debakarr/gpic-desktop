@@ -39,13 +39,15 @@ struct HistoryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HSplitView {
+                HStack(spacing: 0) {
                     runListPane
-                        .frame(minWidth: 280, idealWidth: 330, maxWidth: 420)
+                        .frame(width: 310)
+
+                    Divider()
 
                     if let entry = appState.selectedHistoryEntry {
                         runDetailPane(entry)
-                            .frame(minWidth: 380, maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView("Select a Run", systemImage: "doc.text.magnifyingglass")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
