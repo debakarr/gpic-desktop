@@ -4,6 +4,13 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.4.1] - 2026-12-10
+
+### Changed
+- **Refreshed GPic Brand Icon (Nano Banana 3)**:
+  - Replaced `docs/images/gpic-icon.svg` with a 1024×1024 transparent RGBA Liquid Glass squircle icon (`docs/images/gpic-icon.png`), shared across `gpic-desktop`, `gpic-android`, and `gpic-core`.
+  - Updated `macos/scripts/build_app.sh` to generate multi-resolution `GPic.icns` directly from `docs/images/gpic-icon.png` and updated the macOS Settings About view to render the app bundle icon.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added

@@ -301,10 +301,10 @@ Requires macOS 14+ and `gpic-desktop` installed in `PATH` (or configured under `
 
 **Option A — Prebuilt Apple Silicon app (GitHub Releases):**
 
-Download `GPic-0.4.0-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
+Download `GPic-0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
 
 ```bash
-unzip GPic-0.4.0-macos-arm64.zip -d /Applications
+unzip GPic-0.4.1-macos-arm64.zip -d /Applications
 xattr -dr com.apple.quarantine /Applications/GPic.app
 gpic ui ./DJI_Trip
 ```
@@ -336,21 +336,21 @@ uv build
 
 Prebuilt artifacts are attached to each [GitHub Release](https://github.com/debakarr/gpic-desktop/releases) (and Python packages are published to [PyPI](https://pypi.org/project/gpic-desktop/)):
 
-- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.4.0-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
-- **Python CLI / TUI:** `gpic_desktop-0.4.0-py3-none-any.whl` and `gpic_desktop-0.4.0.tar.gz`
+- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.4.1-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
+- **Python CLI / TUI:** `gpic_desktop-0.4.1-py3-none-any.whl` and `gpic_desktop-0.4.1.tar.gz`
 
 Install directly from a downloaded Python release artifact:
 
 ```bash
-pip install gpic_desktop-0.4.0-py3-none-any.whl
+pip install gpic_desktop-0.4.1-py3-none-any.whl
 # or with TUI extras
-pip install "gpic_desktop-0.4.0-py3-none-any.whl[tui]"
+pip install "gpic_desktop-0.4.1-py3-none-any.whl[tui]"
 ```
 
 Build locally from source:
 
 ```bash
-uv build                        # outputs dist/gpic_desktop-0.4.0-py3-none-any.whl and dist/gpic_desktop-0.4.0.tar.gz
+uv build                        # outputs dist/gpic_desktop-0.4.1-py3-none-any.whl and dist/gpic_desktop-0.4.1.tar.gz
 ./macos/scripts/build_app.sh    # outputs macos/build/GPic.app
 ```
 
