@@ -242,9 +242,10 @@ private struct AboutSettingsTab: View {
 
     var body: some View {
         VStack(spacing: DesignSpacing.lg) {
-            Image(systemName: "photo.on.rectangle.angled")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 72, height: 72)
                 .padding(.top, DesignSpacing.sm)
 
             VStack(spacing: 4) {

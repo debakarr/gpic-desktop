@@ -45,41 +45,16 @@ mkdir -p "$MACOS_BIN_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_BIN_DIR/$APP_NAME"
 chmod +x "$MACOS_BIN_DIR/$APP_NAME"
 
-# Generate GPic.icns from docs/images/gpic-icon.svg if possible
-ICON_SVG="$REPO_ROOT/docs/images/gpic-icon.svg"
+# Generate GPic.icns from docs/images/gpic-icon.png (1024x1024 RGBA)
+ICON_PNG="$REPO_ROOT/docs/images/gpic-icon.png"
 ICON_ICNS="$RESOURCES_DIR/${APP_NAME}.icns"
 
 generate_icns() {
-  local svg_path="$1"
+  local src_png="$1"
   local out_icns="$2"
 
-  if [[ ! -f "$svg_path" ]]; then
-    echo "Warning: $svg_path not found; skipping .icns generation."
-    return 0
-  fi
-
-  local work_dir
-  work_dir="$(mktemp -d)"
-  trap 'rm -rf "$work_dir"' RETURN
-
-  local base_png=""
-  if command -v qlmanage >/dev/null 2>&1; then
-    if qlmanage -t -s 1024 -o "$work_dir" "$svg_path" >/dev/null 2>&1; then
-      local candidate="$work_dir/$(basename "$svg_path").png"
-      if [[ -f "$candidate" ]]; then
-        base_png="$candidate"
-      fi
-    fi
-  fi
-
-  if [[ -z "$base_png" ]] && command -v rsvg-convert >/dev/null 2>&1; then
-    if rsvg-convert -w 1024 -h 1024 "$svg_path" -o "$work_dir/icon_1024.png" >/dev/null 2>&1; then
-      base_png="$work_dir/icon_1024.png"
-    fi
-  fi
-
-  if [[ -z "$base_png" ]]; then
-    echo "Warning: Could not rasterize $svg_path (qlmanage/rsvg-convert unavailable); skipping .icns generation."
+  if [[ ! -f "$src_png" ]]; then
+    echo "Warning: $src_png not found; skipping .icns generation."
     return 0
   fi
 
@@ -88,25 +63,29 @@ generate_icns() {
     return 0
   fi
 
+  local work_dir
+  work_dir="$(mktemp -d)"
+  trap 'rm -rf "$work_dir"' RETURN
+
   local iconset="$work_dir/${APP_NAME}.iconset"
   mkdir -p "$iconset"
 
-  sips -z 16 16     "$base_png" --out "$iconset/icon_16x16.png"      >/dev/null
-  sips -z 32 32     "$base_png" --out "$iconset/icon_16x16@2x.png"   >/dev/null
-  sips -z 32 32     "$base_png" --out "$iconset/icon_32x32.png"      >/dev/null
-  sips -z 64 64     "$base_png" --out "$iconset/icon_32x32@2x.png"   >/dev/null
-  sips -z 128 128   "$base_png" --out "$iconset/icon_128x128.png"    >/dev/null
-  sips -z 256 256   "$base_png" --out "$iconset/icon_128x128@2x.png" >/dev/null
-  sips -z 256 256   "$base_png" --out "$iconset/icon_256x256.png"    >/dev/null
-  sips -z 512 512   "$base_png" --out "$iconset/icon_256x256@2x.png" >/dev/null
-  sips -z 512 512   "$base_png" --out "$iconset/icon_512x512.png"    >/dev/null
-  sips -z 1024 1024 "$base_png" --out "$iconset/icon_512x512@2x.png" >/dev/null
+  sips -z 16 16     "$src_png" --out "$iconset/icon_16x16.png"      >/dev/null
+  sips -z 32 32     "$src_png" --out "$iconset/icon_16x16@2x.png"   >/dev/null
+  sips -z 32 32     "$src_png" --out "$iconset/icon_32x32.png"      >/dev/null
+  sips -z 64 64     "$src_png" --out "$iconset/icon_32x32@2x.png"   >/dev/null
+  sips -z 128 128   "$src_png" --out "$iconset/icon_128x128.png"    >/dev/null
+  sips -z 256 256   "$src_png" --out "$iconset/icon_128x128@2x.png" >/dev/null
+  sips -z 256 256   "$src_png" --out "$iconset/icon_256x256.png"    >/dev/null
+  sips -z 512 512   "$src_png" --out "$iconset/icon_256x256@2x.png" >/dev/null
+  sips -z 512 512   "$src_png" --out "$iconset/icon_512x512.png"    >/dev/null
+  sips -z 1024 1024 "$src_png" --out "$iconset/icon_512x512@2x.png" >/dev/null
 
   iconutil -c icns "$iconset" -o "$out_icns"
   echo "==> Generated icon bundle at $out_icns"
 }
 
-generate_icns "$ICON_SVG" "$ICON_ICNS"
+generate_icns "$ICON_PNG" "$ICON_ICNS"
 
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

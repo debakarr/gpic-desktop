@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/gpic-icon.svg" alt="gpic-desktop" width="128" height="128">
+  <img src="docs/images/gpic-icon.png" alt="gpic-desktop" width="128" height="128">
 </p>
 
 <h1 align="center">gpic-desktop</h1>
