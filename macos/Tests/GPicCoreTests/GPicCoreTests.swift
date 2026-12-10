@@ -776,7 +776,14 @@ final class GPicCoreTests: XCTestCase {
         let img2 = await loader.thumbnail(for: pngURL, maxPixelSize: 32)
         XCTAssertNotNil(img2)
 
-        // RAW and missing files return nil cleanly.
+        // Valid TIFF-based DNG decodes a real thumbnail cleanly.
+        let validDngURL = tempDir.appendingPathComponent("valid.dng")
+        try createSampleTIFF(at: validDngURL, width: 64, height: 64)
+        let validDngThumb = await loader.thumbnail(for: validDngURL, maxPixelSize: 32)
+        XCTAssertNotNil(validDngThumb)
+        XCTAssertEqual(Int(validDngThumb?.size.width ?? 0), 32)
+
+        // Unreadable RAW and missing files return nil cleanly.
         let rawURL = tempDir.appendingPathComponent("camera.dng")
         try Data([0x00, 0x01, 0x02]).write(to: rawURL)
         let rawThumb = await loader.thumbnail(for: rawURL, maxPixelSize: 64)
@@ -787,6 +794,29 @@ final class GPicCoreTests: XCTestCase {
             maxPixelSize: 64
         )
         XCTAssertNil(missingThumb)
+    }
+
+    private func createSampleTIFF(at url: URL, width: Int, height: Int) throws {
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            throw XCTSkip("Could not create CGContext")
+        }
+        ctx.setFillColor(red: 0.16, green: 0.49, blue: 0.73, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let image = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.tiff.identifier as CFString, 1, nil) else {
+            throw XCTSkip("Could not create TIFF destination")
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
     }
 
     private func createSamplePNG(at url: URL, width: Int, height: Int) throws {

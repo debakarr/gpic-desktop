@@ -3,6 +3,7 @@ import AVFoundation
 import CoreMedia
 import Foundation
 import ImageIO
+import QuickLookThumbnailing
 
 // MARK: - Media Kind Classification
 
@@ -55,8 +56,8 @@ public enum MediaKind: String, Sendable, Equatable, CaseIterable {
 
 // MARK: - Thumbnail Loader Actor
 
-/// Asynchronous, bounded-memory thumbnail generator and cache for photos and videos.
-/// Returns `nil` cleanly for RAW or unreadable files so callers can render native SF Symbol placeholders.
+/// Asynchronous, bounded-memory thumbnail generator and cache for photos, RAW/DNG, and videos.
+/// Returns `nil` cleanly for unreadable files so callers can render native SF Symbol placeholders.
 public actor ThumbnailLoader {
     private let cache: NSCache<NSString, NSImage>
 
@@ -72,11 +73,12 @@ public actor ThumbnailLoader {
     }
 
     /// Loads or retrieves a cached thumbnail for `url` bounded to `maxPixelSize`.
-    /// Uses `CGImageSource` with EXIF orientation transform for photos and `AVAssetImageGenerator`
-    /// (frame at 0s, fallback 1s) for videos. Returns `nil` for RAW or unreadable files.
+    /// Uses `CGImageSource` with EXIF orientation transform for photos and RAW/DNG files
+    /// (falling back to `QLThumbnailGenerator` for RAW/DNG when macOS can decode a thumbnail),
+    /// and `AVAssetImageGenerator` (frame at 0s, fallback 1s) for videos. Returns `nil` for unreadable files.
     public func thumbnail(for url: URL, maxPixelSize: Int = 256) async -> sending NSImage? {
         let kind = MediaKind.classify(url: url)
-        guard kind == .photo || kind == .video else {
+        guard kind == .photo || kind == .video || kind == .raw else {
             return nil
         }
 
@@ -94,9 +96,18 @@ public actor ThumbnailLoader {
             cgImage = await Task.detached(priority: .utility) {
                 Self.loadPhotoThumbnailCGImage(url: url, maxPixelSize: targetSize)
             }.value
+        case .raw:
+            let imageIOThumb = await Task.detached(priority: .utility) {
+                Self.loadPhotoThumbnailCGImage(url: url, maxPixelSize: targetSize)
+            }.value
+            if let imageIOThumb {
+                cgImage = imageIOThumb
+            } else {
+                cgImage = await Self.loadQuickLookThumbnailCGImage(url: url, maxPixelSize: targetSize)
+            }
         case .video:
             cgImage = await Self.loadVideoThumbnailCGImage(url: url, maxPixelSize: targetSize)
-        case .raw, .unknown:
+        case .unknown:
             cgImage = nil
         }
 
@@ -154,5 +165,21 @@ public actor ThumbnailLoader {
             return fallback.image
         }
         return nil
+    }
+
+    private nonisolated static func loadQuickLookThumbnailCGImage(url: URL, maxPixelSize: Int) async -> CGImage? {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url,
+            size: CGSize(width: maxPixelSize, height: maxPixelSize),
+            scale: 1.0,
+            representationTypes: .thumbnail
+        )
+        guard let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) else {
+            return nil
+        }
+        return representation.cgImage
     }
 }

@@ -55,7 +55,7 @@ struct MediaThumbnailView: View {
         .task(id: "\(path)#\(maxPixelSize)") {
             guard appState.thumbnailOverride(for: path) == nil else { return }
             let kind = MediaKind.classify(path: path)
-            guard kind == .photo || kind == .video else {
+            guard kind == .photo || kind == .video || kind == .raw else {
                 didAttemptLoad = true
                 return
             }
@@ -91,15 +91,24 @@ struct MediaThumbnailView: View {
                 HStack {
                     Spacer()
                     HStack(spacing: 3) {
-                        Image(systemName: "film")
-                            .font(.system(size: 9, weight: .semibold))
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
                         Text("VIDEO")
                             .font(.system(size: 9, weight: .semibold))
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.68), in: Capsule())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background {
+                        Capsule()
+                            .fill(.ultraThinMaterial)
+                            .overlay(Capsule().fill(Color.black.opacity(0.52)))
+                    }
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    )
+                    .environment(\.colorScheme, .dark)
                     .padding(6)
                 }
             }
@@ -110,9 +119,18 @@ struct MediaThumbnailView: View {
                     Text(fileExtension)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.65), in: Capsule())
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background {
+                            Capsule()
+                                .fill(.ultraThinMaterial)
+                                .overlay(Capsule().fill(Color.black.opacity(0.52)))
+                        }
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                        )
+                        .environment(\.colorScheme, .dark)
                         .padding(6)
                 }
                 Spacer()
@@ -168,16 +186,31 @@ struct QueueView: View {
 
     private var emptyStateView: some View {
         VStack(spacing: DesignSpacing.xl) {
-            ContentUnavailableView {
-                Label("Drop Photos, Videos, or Folders", systemImage: "photo.stack")
-                    .font(DesignFont.title2)
-            } description: {
-                Text("Drag items from Finder, drop onto the GPic Dock icon, or choose media to preview your dry-run upload plan.")
-                    .font(DesignFont.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
-            } actions: {
+            VStack(spacing: DesignSpacing.lg) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(DesignColors.brandGradient.opacity(0.14))
+                        .frame(width: 68, height: 68)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .strokeBorder(DesignColors.brandGradient.opacity(0.35), lineWidth: 1)
+                        )
+
+                    Image(systemName: "photo.on.rectangle.angled")
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(DesignColors.brandGradient)
+                }
+
+                VStack(spacing: DesignSpacing.xs) {
+                    Text("Drop Photos, Videos, or Folders")
+                        .font(DesignFont.title2)
+                    Text("Drag items from Finder, drop onto the GPic Dock icon, or choose media to preview your dry-run upload plan.")
+                        .font(DesignFont.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+
                 HStack(spacing: DesignSpacing.sm) {
                     Button {
                         appState.presentAddFilesPanel()
@@ -195,23 +228,49 @@ struct QueueView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                 }
+
+                HStack(spacing: DesignSpacing.sm) {
+                    emptyQuickTip(icon: "camera.aperture", text: "JPG, HEIC, DNG RAW & Video")
+                    emptyQuickTip(icon: "rectangle.stack", text: "Folders → AUTO Albums")
+                    emptyQuickTip(icon: "keyboard", text: "⌘O Add · Space Quick Look")
+                }
+                .padding(.top, DesignSpacing.xs)
             }
             .padding(DesignSpacing.xxl)
-            .frame(maxWidth: 560)
+            .frame(maxWidth: 600)
             .background(
                 RoundedRectangle(cornerRadius: DesignRadius.panel, style: .continuous)
-                    .fill(isDropTargeted ? Color.accentColor.opacity(0.06) : Color.clear)
+                    .fill(isDropTargeted ? DesignColors.brandSapphire.opacity(0.07) : Color.clear)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: DesignRadius.panel, style: .continuous)
                     .strokeBorder(
-                        isDropTargeted ? Color.accentColor : DesignColors.hairline,
+                        isDropTargeted ? DesignColors.brandSapphire : DesignColors.hairline,
                         style: StrokeStyle(lineWidth: isDropTargeted ? 2 : 1, dash: [6, 5])
                     )
             )
         }
         .padding(DesignSpacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func emptyQuickTip(icon: String, text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(DesignColors.brandSapphire)
+            Text(text)
+                .font(DesignFont.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(.thinMaterial, in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(DesignColors.hairline.opacity(0.8), lineWidth: 0.75)
+        )
     }
 
     // MARK: - Populated Queue
@@ -236,15 +295,27 @@ struct QueueView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if appState.filteredQueueFiles.isEmpty {
-                ContentUnavailableView(
-                    appState.searchText.isEmpty ? "No Supported Media Found" : "No Matching Files",
-                    systemImage: appState.searchText.isEmpty ? "photo.badge.exclamationmark" : "magnifyingglass",
-                    description: Text(
-                        appState.searchText.isEmpty
-                            ? "Try enabling Include Subfolders in the Plan Inspector or inspect scan issues."
-                            : "Clear the search filter to view all queued media."
+                let hasFilter = !appState.searchText.isEmpty || appState.queueMediaFilter != .all
+                ContentUnavailableView {
+                    Label(
+                        hasFilter ? "No Matching Files" : "No Supported Media Found",
+                        systemImage: hasFilter ? "line.3.horizontal.decrease.circle" : "photo.badge.exclamationmark"
                     )
-                )
+                } description: {
+                    Text(
+                        hasFilter
+                            ? "No queued files match the current media filter or search text."
+                            : "Try enabling Include Subfolders in the Plan Inspector or inspect scan issues."
+                    )
+                } actions: {
+                    if hasFilter {
+                        Button("Show All Media") {
+                            appState.queueMediaFilter = .all
+                            appState.searchText = ""
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 switch appState.queueViewMode {
@@ -307,8 +378,20 @@ struct QueueView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 112)
+                .frame(width: 96)
                 .accessibilityLabel("Queue view mode")
+
+                if appState.selectedQueueFilePath != nil {
+                    Button {
+                        appState.quickLookSelected()
+                    } label: {
+                        Label("Quick Look", systemImage: "eye")
+                            .font(DesignFont.callout)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Preview selected file (Space)")
+                }
 
                 Button {
                     appState.clearQueue()
@@ -321,50 +404,81 @@ struct QueueView: View {
                 .help("Clear all queued items")
             }
 
-            HStack(spacing: DesignSpacing.md) {
-                Label {
-                    Text("\(appState.queuedFileCount) item\(appState.queuedFileCount == 1 ? "" : "s")")
-                        .monospacedDigit()
-                } icon: {
-                    Image(systemName: "photo.on.rectangle")
+            HStack(spacing: DesignSpacing.sm) {
+                HStack(spacing: 6) {
+                    ForEach(QueueMediaFilter.allCases) { filter in
+                        mediaFilterPill(for: filter)
+                    }
                 }
 
-                Text("·")
-                    .foregroundStyle(.tertiary)
+                Spacer(minLength: DesignSpacing.sm)
 
-                Text(ByteFormat.bytes(appState.queuedTotalBytes))
+                HStack(spacing: DesignSpacing.xs) {
+                    Text(
+                        appState.filteredQueueFiles.count == appState.queuedFileCount
+                            ? "\(appState.queuedFileCount) item\(appState.queuedFileCount == 1 ? "" : "s")"
+                            : "\(appState.filteredQueueFiles.count) of \(appState.queuedFileCount) items"
+                    )
                     .monospacedDigit()
 
-                if !appState.albumGroupings.isEmpty {
                     Text("·")
                         .foregroundStyle(.tertiary)
-                    Label {
+
+                    Text(ByteFormat.bytes(appState.queuedTotalBytes))
+                        .monospacedDigit()
+
+                    if !appState.albumGroupings.isEmpty {
+                        Text("·")
+                            .foregroundStyle(.tertiary)
                         Text("\(appState.albumGroupings.count) album\(appState.albumGroupings.count == 1 ? "" : "s")")
                             .monospacedDigit()
-                    } icon: {
-                        Image(systemName: "rectangle.stack")
                     }
                 }
-
-                Spacer()
-
-                if appState.selectedQueueFilePath != nil {
-                    Button {
-                        appState.quickLookSelected()
-                    } label: {
-                        Label("Quick Look", systemImage: "eye")
-                            .font(DesignFont.footnote)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Preview selected file (Space)")
-                }
+                .font(DesignFont.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
             }
-            .font(DesignFont.footnote)
-            .foregroundStyle(.secondary)
         }
         .padding(.horizontal, DesignSpacing.lg)
         .padding(.vertical, DesignSpacing.md)
         .background(DesignColors.windowBackground.opacity(0.6))
+    }
+
+    private func mediaFilterPill(for filter: QueueMediaFilter) -> some View {
+        let count = appState.queueMediaCount(for: filter)
+        let isSelected = appState.queueMediaFilter == filter
+
+        return Button {
+            appState.queueMediaFilter = filter
+        } label: {
+            HStack(spacing: 5) {
+                Text(filter.title)
+                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                Text("\(count)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.88) : Color.secondary)
+            }
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background {
+                if isSelected {
+                    Capsule().fill(DesignColors.brandProgressGradient)
+                } else {
+                    Capsule().fill(DesignColors.controlFill.opacity(0.85))
+                }
+            }
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        isSelected ? Color.clear : DesignColors.hairline.opacity(0.9),
+                        lineWidth: 0.75
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(filter.title): \(count)")
     }
 
     private func rootChip(for root: String) -> some View {
@@ -642,25 +756,46 @@ struct QueueView: View {
 // MARK: - Queue Grid Tile
 
 struct QueueGridTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let file: PlannedFileItem
     let isSelected: Bool
 
+    @State private var isHovered = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MediaThumbnailView(
-                path: file.path,
-                maxPixelSize: 280,
-                cornerRadius: DesignRadius.control,
-                showBadges: true
-            )
-            .aspectRatio(4 / 3, contentMode: .fit)
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.accentColor : Color.clear,
-                        lineWidth: 2.5
-                    )
-            )
+            ZStack(alignment: .topLeading) {
+                MediaThumbnailView(
+                    path: file.path,
+                    maxPixelSize: 280,
+                    cornerRadius: DesignRadius.control + 2,
+                    showBadges: true
+                )
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignRadius.control + 2, style: .continuous)
+                        .strokeBorder(
+                            isSelected
+                                ? DesignColors.brandSapphire
+                                : (isHovered ? DesignColors.hairline.opacity(1.2) : Color.clear),
+                            lineWidth: isSelected ? 2 : 1
+                        )
+                )
+
+                if isSelected {
+                    ZStack {
+                        Circle()
+                            .fill(.white)
+                            .frame(width: 20, height: 20)
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(DesignColors.brandSapphire)
+                    }
+                    .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+                    .padding(7)
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.fileName)
@@ -680,11 +815,11 @@ struct QueueGridTile: View {
                     if !file.albumName.isEmpty {
                         Text(file.albumName)
                             .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(DesignColors.brandSapphire)
                             .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Color.blue.opacity(0.10), in: Capsule())
+                            .background(DesignColors.brandSapphire.opacity(0.11), in: Capsule())
                     }
                 }
             }
@@ -692,9 +827,32 @@ struct QueueGridTile: View {
         }
         .padding(6)
         .background(
-            RoundedRectangle(cornerRadius: DesignRadius.card, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.10) : Color.clear)
+            RoundedRectangle(cornerRadius: DesignRadius.card + 2, style: .continuous)
+                .fill(
+                    isSelected
+                        ? DesignColors.brandSapphire.opacity(0.09)
+                        : (isHovered ? DesignColors.controlFill.opacity(0.85) : Color.clear)
+                )
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignRadius.card + 2, style: .continuous)
+                .strokeBorder(
+                    isSelected
+                        ? DesignColors.brandSapphire.opacity(0.55)
+                        : (isHovered ? DesignColors.hairline.opacity(0.9) : Color.clear),
+                    lineWidth: isSelected ? 1.5 : 1
+                )
+        )
+        .shadow(
+            color: Color.black.opacity(isHovered && !isSelected ? 0.08 : 0),
+            radius: 8,
+            y: 3
+        )
+        .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(file.fileName), \(ByteFormat.bytes(file.sizeBytes))\(file.albumName.isEmpty ? "" : ", album \(file.albumName)")")

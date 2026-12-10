@@ -103,11 +103,13 @@ struct TransfersView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    ProgressView(value: appState.overallProgressFraction, total: 1.0)
-                        .progressViewStyle(.linear)
-                        .accessibilityLabel("Overall upload progress")
-                        .accessibilityValue("\(appState.overallProgressPercentInt) percent")
+                HStack(spacing: DesignSpacing.md) {
+                    GPicLinearProgressBar(
+                        value: appState.overallProgressFraction,
+                        tint: appState.isCancelling ? .orange : nil,
+                        height: 7
+                    )
+                    .accessibilityLabel("Overall upload progress")
 
                     Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
                         .font(DesignFont.headline)

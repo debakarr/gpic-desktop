@@ -69,6 +69,33 @@ enum QueueViewMode: String, CaseIterable, Identifiable {
     }
 }
 
+enum QueueMediaFilter: String, CaseIterable, Identifiable {
+    case all
+    case photos
+    case raw
+    case videos
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .photos: return "Photos"
+        case .raw: return "RAW"
+        case .videos: return "Videos"
+        }
+    }
+
+    func matches(path: String) -> Bool {
+        switch self {
+        case .all: return true
+        case .photos: return MediaKind.classify(path: path) == .photo
+        case .raw: return MediaKind.classify(path: path) == .raw
+        case .videos: return MediaKind.classify(path: path) == .video
+        }
+    }
+}
+
 enum TransferFilter: String, CaseIterable, Identifiable {
     case all
     case active
@@ -250,6 +277,7 @@ final class AppState {
     var selectedSection: SidebarSection = .queue
     var showInspector: Bool = true
     var queueViewMode: QueueViewMode = .grid
+    var queueMediaFilter: QueueMediaFilter = .all
     var searchText: String = ""
     var selectedQueueFilePath: String?
     var selectedTransferID: String?
@@ -353,11 +381,21 @@ final class AppState {
         dryRunPlan?.files ?? []
     }
 
+    func queueMediaCount(for filter: QueueMediaFilter) -> Int {
+        switch filter {
+        case .all:
+            return plannedFiles.count
+        case .photos, .raw, .videos:
+            return plannedFiles.filter { filter.matches(path: $0.path) }.count
+        }
+    }
+
     var filteredQueueFiles: [PlannedFileItem] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return plannedFiles }
         return plannedFiles.filter { item in
-            item.fileName.lowercased().contains(query)
+            guard queueMediaFilter.matches(path: item.path) else { return false }
+            guard !query.isEmpty else { return true }
+            return item.fileName.lowercased().contains(query)
                 || item.path.lowercased().contains(query)
                 || item.albumName.lowercased().contains(query)
         }
@@ -737,6 +775,7 @@ final class AppState {
         scanIssues = []
         planError = nil
         selectedQueueFilePath = nil
+        queueMediaFilter = .all
         isScanningPlan = false
     }
 

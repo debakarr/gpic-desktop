@@ -3,6 +3,9 @@ import SwiftUI
 
 struct PlanInspectorView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @State private var isCtaHovered = false
 
     private var autoThreadsBinding: Binding<Bool> {
         Binding(
@@ -24,9 +27,39 @@ struct PlanInspectorView: View {
         )
     }
 
+    private var resolvedThreadsSummary: String {
+        if appState.threads > 0 {
+            return "\(appState.threads)"
+        }
+        if let resolved = appState.dryRunPlan?.threads {
+            return "Auto (\(resolved))"
+        }
+        return "Auto"
+    }
+
+    private var threadBadgeLabel: String {
+        if appState.threads == 0 {
+            if let resolved = appState.dryRunPlan?.threads {
+                return "Auto (\(resolved))"
+            }
+            return "Auto"
+        }
+        return "\(appState.threads)"
+    }
+
+    private var primaryButtonTitle: String {
+        if appState.deletePolicy == .deleteVerified {
+            return "Review & Upload…"
+        }
+        if appState.queuedFileCount > 0 {
+            return "Start Upload (\(appState.queuedFileCount) · \(ByteFormat.bytes(appState.queuedTotalBytes)))"
+        }
+        return "Start Upload"
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: DesignSpacing.lg) {
+            VStack(alignment: .leading, spacing: DesignSpacing.md) {
                 preflightSummarySection
                 Divider()
                 targetAccountSection
@@ -36,10 +69,23 @@ struct PlanInspectorView: View {
                 albumOptionsSection
                 Divider()
                 safeDeleteSection
-                Divider()
-                actionFooterSection
             }
             .padding(DesignSpacing.lg)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                actionFooterSection
+                    .padding(.horizontal, DesignSpacing.lg)
+                    .padding(.vertical, DesignSpacing.md)
+            }
+            .background {
+                if reduceTransparency {
+                    DesignColors.windowBackground
+                } else {
+                    Rectangle().fill(.regularMaterial)
+                }
+            }
         }
         .background(DesignColors.windowBackground.opacity(0.45))
     }
@@ -60,34 +106,57 @@ struct PlanInspectorView: View {
                 }
             }
 
-            HStack(spacing: DesignSpacing.md) {
-                MetricTile(
+            HStack(alignment: .top, spacing: DesignSpacing.sm) {
+                planMetricColumn(
                     title: "Files",
-                    value: "\(appState.queuedFileCount)",
-                    icon: "photo.stack"
+                    value: "\(appState.queuedFileCount)"
                 )
-                MetricTile(
+                .frame(minWidth: 38, maxWidth: 50, alignment: .leading)
+
+                Divider()
+                    .frame(height: 32)
+
+                planMetricColumn(
                     title: "Total Size",
-                    value: ByteFormat.bytes(appState.queuedTotalBytes),
-                    icon: "internaldrive"
+                    value: ByteFormat.bytes(appState.queuedTotalBytes)
                 )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
+
+                Divider()
+                    .frame(height: 32)
+
+                planMetricColumn(
+                    title: "Threads",
+                    value: resolvedThreadsSummary
+                )
+                .frame(minWidth: 64, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .gpicCard(radius: DesignRadius.card, prominent: false, padding: DesignSpacing.md)
 
-            VStack(alignment: .leading, spacing: 4) {
-                summaryMetaRow(label: "Roots", value: "\(appState.queuedRoots.count)")
-                if let resolvedThreads = appState.dryRunPlan?.threads {
-                    summaryMetaRow(
-                        label: "Resolved Threads",
-                        value: appState.threads == 0 ? "Auto (\(resolvedThreads))" : "\(resolvedThreads)"
-                    )
-                }
-                if !appState.proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    summaryMetaRow(label: "Proxy", value: appState.redactedProxyDisplay)
-                }
+            if !appState.proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                summaryMetaRow(label: "Proxy", value: appState.redactedProxyDisplay)
+                    .padding(.top, 2)
             }
-            .padding(.top, 2)
         }
+    }
+
+    private func planMetricColumn(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(DesignFont.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
     }
 
     private func summaryMetaRow(label: String, value: String) -> some View {
@@ -130,18 +199,15 @@ struct PlanInspectorView: View {
                 .padding(DesignSpacing.sm)
                 .background(DesignColors.controlFill, in: RoundedRectangle(cornerRadius: DesignRadius.control))
             } else {
-                Picker("Account", selection: Bindable(appState).selectedAccount) {
+                Picker("Target Account", selection: Bindable(appState).selectedAccount) {
                     ForEach(appState.accounts) { account in
-                        HStack {
-                            Text(account.email)
-                            if !account.isPhotosNativeValid {
-                                Text("(\(account.shortService))")
-                            }
-                        }
-                        .tag(account.email)
+                        Text(account.isPhotosNativeValid ? account.email : "\(account.email) (\(account.shortService))")
+                            .tag(account.email)
                     }
                 }
+                .pickerStyle(.menu)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
                 .onChange(of: appState.selectedAccount) { _, _ in
                     appState.refreshPlan()
                 }
@@ -192,8 +258,8 @@ struct PlanInspectorView: View {
 
     private var uploadOptionsSection: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.md) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Quality")
+            VStack(alignment: .leading, spacing: DesignSpacing.sm) {
+                Text("Quality & Concurrency")
                     .font(DesignFont.headline)
 
                 Picker("Quality", selection: Bindable(appState).quality) {
@@ -203,6 +269,7 @@ struct PlanInspectorView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
                 .onChange(of: appState.quality) { _, _ in
                     appState.refreshPlan()
                 }
@@ -210,22 +277,33 @@ struct PlanInspectorView: View {
                 Text(appState.quality.displayName)
                     .font(DesignFont.caption)
                     .foregroundStyle(.secondary)
-            }
 
-            VStack(alignment: .leading, spacing: DesignSpacing.xs) {
-                HStack {
-                    Text("Concurrency")
-                        .font(DesignFont.headline)
-                    Spacer()
-                    Text(appState.threads == 0 ? "Auto" : "\(appState.threads) threads")
-                        .font(DesignFont.footnote.weight(.medium))
+                HStack(spacing: DesignSpacing.sm) {
+                    Text("Auto threads")
+                        .font(DesignFont.callout)
+                        .accessibilityHidden(true)
+
+                    Spacer(minLength: DesignSpacing.xs)
+
+                    Toggle("Auto threads", isOn: autoThreadsBinding)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .accessibilityLabel("Auto threads")
+
+                    Text(threadBadgeLabel)
+                        .font(DesignFont.caption)
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(DesignColors.controlFill, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(DesignColors.hairline, lineWidth: 0.75)
+                        )
                 }
-
-                Toggle("Auto threads", isOn: autoThreadsBinding)
-                    .toggleStyle(.checkbox)
-                    .font(DesignFont.callout)
+                .padding(.top, 2)
 
                 if appState.threads > 0 {
                     Stepper(value: Bindable(appState).threads, in: 1...32) {
@@ -281,6 +359,7 @@ struct PlanInspectorView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .frame(maxWidth: .infinity)
             .onChange(of: appState.albumMode) { _, _ in
                 appState.refreshPlan()
             }
@@ -355,24 +434,65 @@ struct PlanInspectorView: View {
         }
     }
 
-    // MARK: - Primary CTA
+    // MARK: - Sticky Primary CTA Footer
 
     private var actionFooterSection: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.sm) {
+        VStack(alignment: .leading, spacing: 6) {
             Button {
                 appState.startUploadRequested()
             } label: {
-                HStack {
-                    Image(systemName: "arrow.up.circle.fill")
-                    Text(appState.deletePolicy == .deleteVerified ? "Review & Upload…" : "Start Upload")
-                        .fontWeight(.semibold)
+                HStack(spacing: 6) {
+                    Image(
+                        systemName: appState.deletePolicy == .deleteVerified
+                            ? "exclamationmark.shield.fill"
+                            : "icloud.and.arrow.up.fill"
+                    )
+                    .font(.callout.weight(.semibold))
+                    Text(primaryButtonTitle)
+                        .font(DesignFont.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
+                .padding(.horizontal, DesignSpacing.md)
+                .padding(.vertical, 9.5)
+                .background {
+                    if appState.deletePolicy == .deleteVerified {
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color.red, Color(red: 0.80, green: 0.14, blue: 0.18)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                    } else {
+                        Capsule()
+                            .fill(DesignColors.brandProgressGradient)
+                    }
+                }
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            Color.white.opacity(isCtaHovered && appState.canStartUpload ? 0.30 : 0.14),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(
+                    color: (appState.deletePolicy == .deleteVerified ? Color.red : DesignColors.brandSapphire)
+                        .opacity(appState.canStartUpload ? (isCtaHovered ? 0.32 : 0.20) : 0),
+                    radius: isCtaHovered ? 8 : 5,
+                    y: 2
+                )
+                .opacity(appState.canStartUpload ? 1.0 : 0.45)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(appState.deletePolicy == .deleteVerified ? .red : .accentColor)
-            .controlSize(.large)
+            .buttonStyle(.plain)
             .disabled(!appState.canStartUpload)
+            .onHover { hovering in
+                isCtaHovered = hovering
+            }
             .help("Start upload (⌘⏎)")
 
             if !appState.hasValidSelectedAccount {

@@ -97,8 +97,6 @@ struct ContentView: View {
             }
             .listStyle(.sidebar)
 
-            Divider()
-
             sidebarAccountFooter
         }
     }
@@ -167,43 +165,16 @@ struct ContentView: View {
     }
 
     private var sidebarAccountFooter: some View {
-        Button {
+        SidebarAccountPill(
+            email: appState.activeCredential?.email ?? "No Account",
+            serviceLabel: appState.activeCredential?.shortService ?? "Add photos.native",
+            isValid: appState.hasValidSelectedAccount
+        ) {
             appState.selectedSection = .accounts
-        } label: {
-            HStack(spacing: DesignSpacing.sm) {
-                Circle()
-                    .fill(appState.hasValidSelectedAccount ? Color.green : Color.orange)
-                    .frame(width: 8, height: 8)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(appState.activeCredential?.email ?? "No Account")
-                        .font(DesignFont.footnote.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text(appState.activeCredential?.shortService ?? "Add photos.native")
-                        .font(DesignFont.caption)
-                        .foregroundStyle(appState.hasValidSelectedAccount ? Color.secondary : Color.orange)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, DesignSpacing.sm)
-            .padding(.vertical, DesignSpacing.sm)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous)
-                    .strokeBorder(DesignColors.hairline, lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
-        .padding(DesignSpacing.sm)
-        .accessibilityLabel("Active account \(appState.activeCredential?.email ?? "none")")
+        .padding(.horizontal, DesignSpacing.sm + 2)
+        .padding(.bottom, DesignSpacing.sm + 2)
+        .padding(.top, DesignSpacing.xs)
     }
 
     // MARK: - Detail Switcher
@@ -265,6 +236,7 @@ struct ContentView: View {
                     Label("Start Upload", systemImage: "arrow.up.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(DesignColors.brandSapphire)
                 .disabled(!appState.canStartUpload)
                 .help("Start upload (⌘⏎)")
             }
@@ -300,6 +272,87 @@ struct ContentView: View {
         )
         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Elevated Sidebar Floating Account Pill
+
+private struct SidebarAccountPill: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let email: String
+    let serviceLabel: String
+    let isValid: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DesignSpacing.sm) {
+                ZStack {
+                    Circle()
+                        .fill((isValid ? DesignColors.brandEmerald : Color.orange).opacity(0.24))
+                        .frame(width: 14, height: 14)
+                    Circle()
+                        .fill(isValid ? DesignColors.brandEmerald : Color.orange)
+                        .frame(width: 8, height: 8)
+                }
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(email)
+                        .font(DesignFont.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(serviceLabel)
+                        .font(DesignFont.caption)
+                        .foregroundStyle(isValid ? Color.secondary : Color.orange)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isHovered ? Color.secondary : DesignColors.tertiaryLabel)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background {
+                if reduceTransparency {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isHovered ? DesignColors.controlFill : DesignColors.windowBackground)
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(.regularMaterial)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(Color.primary.opacity(isHovered ? 0.04 : 0))
+                        )
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isHovered ? DesignColors.brandSapphire.opacity(0.35) : DesignColors.hairline.opacity(0.9),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isHovered ? 0.12 : 0.07),
+                radius: isHovered ? 7 : 4,
+                y: isHovered ? 3 : 1.5
+            )
+            .scaleEffect(isHovered && !reduceMotion ? 1.01 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .accessibilityLabel("Active account \(email)")
     }
 }
 

@@ -156,7 +156,7 @@ enum ScreenshotExporter {
             ("\(root2)/DJI_20260413_145109.JPG", 10_219_640, "101_YOSEMITE", "alpine_lake"),
             ("\(root2)/DJI_20260413_194833.JPG", 8_910_420, "101_YOSEMITE", "city_skyline"),
             ("\(root2)/DJI_20260413_221640.JPG", 12_480_190, "101_YOSEMITE", "night_stars"),
-            ("\(root2)/DJI_20260413_221804.DNG", 46_280_000, "101_YOSEMITE", nil),
+            ("\(root2)/DJI_20260413_221804.DNG", 46_280_000, "101_YOSEMITE", "yosemite_valley"),
         ]
 
         var planned: [PlannedFileItem] = []
@@ -466,6 +466,7 @@ private struct SnapshotButtonPill: View {
     var prominent: Bool = false
     var destructive: Bool = false
     var compact: Bool = false
+    var capsule: Bool = false
 
     var body: some View {
         HStack(spacing: 5) {
@@ -478,13 +479,25 @@ private struct SnapshotButtonPill: View {
                 .lineLimit(1)
         }
         .foregroundStyle(foregroundColor)
-        .padding(.horizontal, compact ? 9 : 11)
-        .padding(.vertical, compact ? 4 : 5.5)
-        .background(backgroundColor, in: RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: prominent ? 0 : 1)
-        )
+        .padding(.horizontal, compact ? 10 : 12)
+        .padding(.vertical, compact ? 4.5 : 6)
+        .background {
+            if capsule {
+                Capsule().fill(backgroundStyle)
+            } else {
+                RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous)
+                    .fill(backgroundStyle)
+            }
+        }
+        .overlay {
+            if capsule {
+                Capsule()
+                    .strokeBorder(borderColor, lineWidth: prominent ? 0 : 1)
+            } else {
+                RoundedRectangle(cornerRadius: DesignRadius.control, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: prominent ? 0 : 1)
+            }
+        }
     }
 
     private var foregroundColor: Color {
@@ -493,15 +506,34 @@ private struct SnapshotButtonPill: View {
         return .primary
     }
 
-    private var backgroundColor: Color {
-        if prominent { return destructive ? .red : .accentColor }
-        if destructive { return DesignColors.dangerFill }
-        return DesignColors.controlFill
+    private var backgroundStyle: AnyShapeStyle {
+        if prominent {
+            return destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(DesignColors.brandProgressGradient)
+        }
+        if destructive { return AnyShapeStyle(DesignColors.dangerFill) }
+        return AnyShapeStyle(DesignColors.controlFill)
     }
 
     private var borderColor: Color {
         if destructive { return DesignColors.dangerBorder }
         return DesignColors.hairline
+    }
+}
+
+private struct SnapshotSwitchControl: View {
+    let isOn: Bool
+
+    var body: some View {
+        ZStack(alignment: isOn ? .trailing : .leading) {
+            Capsule()
+                .fill(isOn ? Color.accentColor : DesignColors.hairline)
+                .frame(width: 28, height: 16)
+            Circle()
+                .fill(Color.white)
+                .frame(width: 12, height: 12)
+                .shadow(color: .black.opacity(0.18), radius: 1, y: 0.5)
+                .padding(2)
+        }
     }
 }
 
@@ -621,36 +653,55 @@ private struct SnapshotQueuePane: View {
                     .background(DesignColors.controlFill, in: RoundedRectangle(cornerRadius: 7))
                     .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DesignColors.hairline, lineWidth: 0.75))
 
+                    SnapshotButtonPill(title: "Quick Look", icon: "eye", compact: true)
                     SnapshotButtonPill(title: "Clear", compact: true)
                 }
 
-                HStack(spacing: DesignSpacing.md) {
-                    Label {
-                        Text("\(appState.queuedFileCount) items")
-                            .monospacedDigit()
-                    } icon: {
-                        Image(systemName: "photo.on.rectangle")
-                    }
-
-                    Text("·").foregroundStyle(.tertiary)
-                    Text(ByteFormat.bytes(appState.queuedTotalBytes)).monospacedDigit()
-                    Text("·").foregroundStyle(.tertiary)
-
-                    Label {
-                        Text("\(appState.albumGroupings.count) albums")
-                            .monospacedDigit()
-                    } icon: {
-                        Image(systemName: "rectangle.stack")
+                // Media-Type Filter Pills & Summary Sub-Bar
+                HStack(spacing: DesignSpacing.sm) {
+                    HStack(spacing: 6) {
+                        ForEach(QueueMediaFilter.allCases) { filter in
+                            let count = appState.queueMediaCount(for: filter)
+                            let isSelected = appState.queueMediaFilter == filter
+                            HStack(spacing: 5) {
+                                Text(filter.title)
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                Text("\(count)")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? Color.white.opacity(0.88) : Color.secondary)
+                            }
+                            .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background {
+                                if isSelected {
+                                    Capsule().fill(DesignColors.brandProgressGradient)
+                                } else {
+                                    Capsule().fill(DesignColors.controlFill.opacity(0.85))
+                                }
+                            }
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    isSelected ? Color.clear : DesignColors.hairline.opacity(0.9),
+                                    lineWidth: 0.75
+                                )
+                            )
+                        }
                     }
 
                     Spacer()
 
-                    Label("Quick Look", systemImage: "eye")
-                        .font(DesignFont.footnote)
-                        .foregroundStyle(Color.accentColor)
+                    HStack(spacing: DesignSpacing.xs) {
+                        Text("\(appState.queuedFileCount) items").monospacedDigit()
+                        Text("·").foregroundStyle(.tertiary)
+                        Text(ByteFormat.bytes(appState.queuedTotalBytes)).monospacedDigit()
+                        Text("·").foregroundStyle(.tertiary)
+                        Text("\(appState.albumGroupings.count) albums").monospacedDigit()
+                    }
+                    .font(DesignFont.footnote)
+                    .foregroundStyle(.secondary)
                 }
-                .font(DesignFont.footnote)
-                .foregroundStyle(.secondary)
             }
             .padding(.horizontal, DesignSpacing.lg)
             .padding(.vertical, DesignSpacing.md)
@@ -679,97 +730,103 @@ private struct SnapshotPlanInspectorPane: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Upload Plan Header & Metrics
-            VStack(alignment: .leading, spacing: DesignSpacing.sm) {
-                HStack {
-                    Text("Upload Plan")
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Upload Plan Header & 3-Column Metric Card
+                VStack(alignment: .leading, spacing: DesignSpacing.sm) {
+                    HStack {
+                        Text("Upload Plan")
+                            .font(DesignFont.headline)
+                        Spacer()
+                        StatusBadge(label: "Dry-Run Ready", tone: .success, icon: "checkmark.circle.fill")
+                    }
+
+                    HStack(alignment: .top, spacing: DesignSpacing.sm) {
+                        snapshotMetricColumn(title: "Files", value: "\(appState.queuedFileCount)")
+                            .frame(minWidth: 38, maxWidth: 50, alignment: .leading)
+
+                        Divider()
+                            .frame(height: 32)
+
+                        snapshotMetricColumn(title: "Total Size", value: ByteFormat.bytes(appState.queuedTotalBytes))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .layoutPriority(1)
+
+                        Divider()
+                            .frame(height: 32)
+
+                        snapshotMetricColumn(title: "Threads", value: "Auto (\(appState.dryRunPlan?.threads ?? 6))")
+                            .frame(minWidth: 64, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .gpicCard(radius: DesignRadius.card, prominent: false, padding: DesignSpacing.md)
+                }
+
+                Divider()
+
+                // Target Account
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Target Account")
                         .font(DesignFont.headline)
-                    Spacer()
-                    StatusBadge(label: "Dry-Run Ready", tone: .success, icon: "checkmark.circle.fill")
+
+                    HStack {
+                        Text(appState.activeCredential?.email ?? "alex@example.com")
+                            .font(DesignFont.callout)
+                            .lineLimit(1)
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(DesignColors.contentCanvas, in: RoundedRectangle(cornerRadius: DesignRadius.control))
+                    .overlay(RoundedRectangle(cornerRadius: DesignRadius.control).strokeBorder(DesignColors.hairline, lineWidth: 1))
+
+                    HStack {
+                        StatusBadge(label: "photos.native", tone: .success, icon: "checkmark.seal.fill")
+                        Spacer()
+                        Text("Default")
+                            .font(DesignFont.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
-                HStack(spacing: DesignSpacing.md) {
-                    MetricTile(title: "Files", value: "\(appState.queuedFileCount)", icon: "photo.stack")
-                    MetricTile(title: "Total Size", value: ByteFormat.bytes(appState.queuedTotalBytes), icon: "internaldrive")
-                }
-                .gpicCard(radius: DesignRadius.card, prominent: false, padding: DesignSpacing.md)
+                Divider()
 
-                HStack {
-                    Text("Roots")
-                        .font(DesignFont.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(appState.queuedRoots.count)")
-                        .font(DesignFont.footnote.weight(.medium))
-                        .monospacedDigit()
-                }
-                HStack {
-                    Text("Resolved Threads")
-                        .font(DesignFont.footnote)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("Auto (6)")
-                        .font(DesignFont.footnote.weight(.medium))
-                        .monospacedDigit()
-                }
-            }
-
-            Divider()
-
-            // Target Account
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Target Account")
-                    .font(DesignFont.headline)
-
-                HStack {
-                    Text(appState.activeCredential?.email ?? "alex@example.com")
-                        .font(DesignFont.callout)
-                        .lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(DesignColors.contentCanvas, in: RoundedRectangle(cornerRadius: DesignRadius.control))
-                .overlay(RoundedRectangle(cornerRadius: DesignRadius.control).strokeBorder(DesignColors.hairline, lineWidth: 1))
-
-                HStack {
-                    StatusBadge(label: "photos.native", tone: .success, icon: "checkmark.seal.fill")
-                    Spacer()
-                    Text("Default")
-                        .font(DesignFont.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Divider()
-
-            // Quality & Scan Flags
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Quality")
+                // Quality & Concurrency
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Quality & Concurrency")
                         .font(DesignFont.headline)
+
                     SnapshotSegmentedControl(labels: ["Original", "Saver", "Quota"], selectedIndex: 0)
+                        .frame(maxWidth: .infinity)
+
                     Text("Original (Pixel XL)")
                         .font(DesignFont.caption)
                         .foregroundStyle(.secondary)
-                }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("Concurrency")
-                            .font(DesignFont.headline)
+                    HStack(spacing: DesignSpacing.sm) {
+                        Text("Auto threads")
+                            .font(DesignFont.callout)
                         Spacer()
-                        Text("Auto")
-                            .font(DesignFont.footnote.weight(.medium))
+                        SnapshotSwitchControl(isOn: true)
+                        Text("Auto (\(appState.dryRunPlan?.threads ?? 6))")
+                            .font(DesignFont.caption)
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(DesignColors.controlFill, in: Capsule())
+                            .overlay(Capsule().strokeBorder(DesignColors.hairline, lineWidth: 0.75))
                     }
-                    SnapshotCheckboxRow(title: "Auto threads", checked: true)
+                    .padding(.top, 2)
                 }
 
+                Divider()
+
+                // Scan & Transfer
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Scan & Transfer")
                         .font(DesignFont.headline)
@@ -777,67 +834,84 @@ private struct SnapshotPlanInspectorPane: View {
                     SnapshotCheckboxRow(title: "Largest files first", checked: false)
                     SnapshotCheckboxRow(title: "Force re-upload (skip dedup)", checked: false)
                 }
-            }
 
-            Divider()
+                Divider()
 
-            // AUTO Album Preview
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Albums")
-                    .font(DesignFont.headline)
+                // AUTO Album Preview
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Albums")
+                        .font(DesignFont.headline)
 
-                SnapshotSegmentedControl(labels: ["None", "AUTO", "Custom"], selectedIndex: 1)
+                    SnapshotSegmentedControl(labels: ["None", "AUTO", "Custom"], selectedIndex: 1)
+                        .frame(maxWidth: .infinity)
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Detected folder albums")
-                        .font(DesignFont.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Detected folder albums")
+                            .font(DesignFont.caption)
+                            .foregroundStyle(.secondary)
 
-                    ForEach(appState.albumGroupings) { group in
-                        HStack(spacing: DesignSpacing.xs) {
-                            Image(systemName: "rectangle.stack.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.blue)
-                            Text(group.name)
-                                .font(DesignFont.footnote.weight(.medium))
-                                .lineLimit(1)
-                            Spacer()
-                            Text("\(group.count) · \(ByteFormat.bytes(group.bytes))")
-                                .font(DesignFont.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
+                        ForEach(appState.albumGroupings) { group in
+                            HStack(spacing: DesignSpacing.xs) {
+                                Image(systemName: "rectangle.stack.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(DesignColors.brandSapphire)
+                                Text(group.name)
+                                    .font(DesignFont.footnote.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text("\(group.count) · \(ByteFormat.bytes(group.bytes))")
+                                    .font(DesignFont.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .padding(DesignSpacing.sm)
+                    .background(DesignColors.controlFill, in: RoundedRectangle(cornerRadius: DesignRadius.control))
                 }
-                .padding(DesignSpacing.sm)
-                .background(DesignColors.controlFill, in: RoundedRectangle(cornerRadius: DesignRadius.control))
+
+                Spacer(minLength: 0)
             }
+            .padding(DesignSpacing.lg)
 
-            Divider()
-
-            // Local Cleanup
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Local Cleanup")
-                    .font(DesignFont.headline)
-                SnapshotCheckboxRow(title: "Delete local files after verification", checked: false)
+            // Sticky Frosted Bottom CTA Footer
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "icloud.and.arrow.up.fill")
+                        .font(.callout.weight(.semibold))
+                    Text("Start Upload (\(appState.queuedFileCount) · \(ByteFormat.bytes(appState.queuedTotalBytes)))")
+                        .font(DesignFont.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9.5)
+                .background(DesignColors.brandProgressGradient, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                .shadow(color: DesignColors.brandSapphire.opacity(0.24), radius: 6, y: 2)
+                .padding(.horizontal, DesignSpacing.lg)
+                .padding(.vertical, DesignSpacing.md)
             }
-
-            Spacer(minLength: 0)
-
-            // Primary CTA
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.up.circle.fill")
-                Text("Start Upload")
-                    .fontWeight(.semibold)
-            }
-            .font(DesignFont.callout)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(DesignColors.windowBackground.opacity(0.92))
         }
-        .padding(DesignSpacing.lg)
         .background(DesignColors.windowBackground.opacity(0.65))
+    }
+
+    private func snapshotMetricColumn(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(DesignFont.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
     }
 }
 
@@ -873,7 +947,7 @@ private struct SnapshotTransfersPane: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: DesignSpacing.md) {
-                        GPicLinearProgressBar(value: appState.overallProgressFraction, tint: .accentColor, height: 7)
+                        GPicLinearProgressBar(value: appState.overallProgressFraction, height: 7)
                         Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
                             .font(DesignFont.headline)
                             .monospacedDigit()
@@ -1234,9 +1308,9 @@ private struct ScreenshotWindowShell<Content: View>: View {
                     toolbarGlyph("arrow.clockwise")
 
                     if appState.isUploading {
-                        SnapshotButtonPill(title: "Cancel", icon: "stop.circle.fill", destructive: true, compact: true)
+                        SnapshotButtonPill(title: "Cancel", icon: "stop.circle.fill", destructive: true, compact: true, capsule: true)
                     } else {
-                        SnapshotButtonPill(title: "Start Upload", icon: "arrow.up.circle.fill", prominent: true, compact: true)
+                        SnapshotButtonPill(title: "Start Upload", icon: "icloud.and.arrow.up.fill", prominent: true, compact: true, capsule: true)
                     }
 
                     if selectedSection == .queue {
@@ -1262,15 +1336,18 @@ private struct ScreenshotWindowShell<Content: View>: View {
 
                     Spacer()
 
-                    Divider()
-
                     HStack(spacing: DesignSpacing.sm) {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 8, height: 8)
+                        ZStack {
+                            Circle()
+                                .fill(DesignColors.brandEmerald.opacity(0.24))
+                                .frame(width: 14, height: 14)
+                            Circle()
+                                .fill(DesignColors.brandEmerald)
+                                .frame(width: 8, height: 8)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(appState.activeCredential?.email ?? "alex@example.com")
-                                .font(DesignFont.footnote.weight(.medium))
+                                .font(DesignFont.footnote.weight(.semibold))
                                 .lineLimit(1)
                             Text("photos.native")
                                 .font(DesignFont.caption)
@@ -1278,16 +1355,22 @@ private struct ScreenshotWindowShell<Content: View>: View {
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
-                            .font(.caption2)
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
-                    .padding(DesignSpacing.sm)
-                    .background(DesignColors.contentCanvas.opacity(0.65), in: RoundedRectangle(cornerRadius: DesignRadius.control))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DesignRadius.control)
-                            .strokeBorder(DesignColors.hairline, lineWidth: 1)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .background(
+                        DesignColors.contentCanvas.opacity(colorScheme == .dark ? 0.85 : 0.92),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                     )
-                    .padding(DesignSpacing.sm)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(DesignColors.hairline.opacity(0.9), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08), radius: 5, y: 2)
+                    .padding(.horizontal, DesignSpacing.sm + 2)
+                    .padding(.bottom, DesignSpacing.sm + 2)
                 }
                 .frame(width: 224)
                 .background(sidebarFill)
@@ -1412,6 +1495,7 @@ private enum DemoThumbnailArt {
             "alpine_lake": drawAlpineLake(),
             "city_skyline": drawCitySkyline(),
             "night_stars": drawNightStars(),
+            "yosemite_valley": drawYosemiteValley(),
         ]
     }
 
@@ -1733,6 +1817,32 @@ private enum DemoThumbnailArt {
             }
 
             fillRidge(ctx, rect: rect, points: [(0, 0.28), (0.20, 0.34), (0.36, 0.24), (0.58, 0.30), (0.78, 0.22), (1.0, 0.29)], color: (0.04, 0.05, 0.09, 1.0))
+        }
+    }
+
+    private static func drawYosemiteValley() -> NSImage {
+        renderBitmap { ctx, rect in
+            fillVerticalGradient(
+                ctx,
+                rect: rect,
+                colors: [
+                    (0.24, 0.44, 0.72, 1),
+                    (0.62, 0.70, 0.78, 1),
+                    (0.95, 0.78, 0.56, 1),
+                ],
+                locations: [0.0, 0.55, 1.0]
+            )
+            drawSunGlow(ctx, center: CGPoint(x: rect.width * 0.52, y: rect.height * 0.58), radius: 170, inner: (1.0, 0.92, 0.72, 0.90), outer: (0.98, 0.72, 0.42, 0.0))
+            // Distant Half Dome silhouette
+            fillRidge(ctx, rect: rect, points: [(0.40, 0.32), (0.48, 0.62), (0.55, 0.64), (0.61, 0.54), (0.66, 0.34)], color: (0.54, 0.52, 0.58, 0.90))
+            // Left granite cliff (El Capitan)
+            fillRidge(ctx, rect: rect, points: [(0, 0.86), (0.18, 0.82), (0.31, 0.72), (0.36, 0.42), (0.44, 0.24)], color: (0.48, 0.41, 0.36, 0.98))
+            fillRidge(ctx, rect: rect, points: [(0, 0.78), (0.14, 0.76), (0.25, 0.58), (0.32, 0.30)], color: (0.30, 0.26, 0.25, 0.95))
+            // Right granite wall (Cathedral Rocks)
+            fillRidge(ctx, rect: rect, points: [(0.56, 0.22), (0.68, 0.48), (0.79, 0.70), (0.90, 0.76), (1.0, 0.80)], color: (0.34, 0.31, 0.32, 0.98))
+            // Pine valley floor
+            fillRidge(ctx, rect: rect, points: [(0, 0.30), (0.20, 0.28), (0.42, 0.22), (0.60, 0.24), (0.82, 0.30), (1.0, 0.34)], color: (0.12, 0.20, 0.14, 1.0))
+            fillRidge(ctx, rect: rect, points: [(0, 0.18), (0.30, 0.15), (0.55, 0.12), (0.80, 0.17), (1.0, 0.20)], color: (0.07, 0.12, 0.08, 1.0))
         }
     }
 }

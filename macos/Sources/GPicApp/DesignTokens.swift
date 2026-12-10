@@ -30,6 +30,22 @@ enum DesignColors {
 
     static let dangerFill = Color.red.opacity(0.10)
     static let dangerBorder = Color.red.opacity(0.32)
+
+    static let brandIndigo = Color(red: 0.184, green: 0.180, blue: 0.478)
+    static let brandSapphire = Color(red: 0.086, green: 0.490, blue: 0.733)
+    static let brandEmerald = Color(red: 0.169, green: 0.753, blue: 0.624)
+
+    static let brandGradient = LinearGradient(
+        colors: [brandIndigo, brandSapphire, brandEmerald],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let brandProgressGradient = LinearGradient(
+        colors: [brandSapphire, brandEmerald],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
 }
 
 // MARK: - Typography Helpers
@@ -239,11 +255,18 @@ struct DangerBanner: View {
 
 struct GPicLinearProgressBar: View {
     let value: Double
-    var tint: Color = .accentColor
+    var tint: Color? = nil
     var height: CGFloat = 6
 
     private var clamped: Double {
         min(1.0, max(0.0, value.isFinite ? value : 0.0))
+    }
+
+    private var fillStyle: AnyShapeStyle {
+        if let tint {
+            return AnyShapeStyle(tint)
+        }
+        return AnyShapeStyle(DesignColors.brandProgressGradient)
     }
 
     var body: some View {
@@ -252,7 +275,7 @@ struct GPicLinearProgressBar: View {
                 Capsule()
                     .fill(DesignColors.hairline.opacity(0.65))
                 Capsule()
-                    .fill(tint)
+                    .fill(fillStyle)
                     .frame(width: max(clamped > 0 ? height : 0, geo.size.width * clamped))
             }
         }
