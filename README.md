@@ -26,11 +26,12 @@
   <a href="#built-for-automation">Automation</a> ·
   <a href="#downloads">Downloads</a> ·
   <a href="#documentation">Documentation</a> ·
-  <a href="https://github.com/debakarr/gpic-android">Android companion</a>
+  <a href="https://github.com/debakarr/gpic-android">Android</a> ·
+  <a href="https://github.com/debakarr/gpic-ios">iOS</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/mac-hero.png" alt="GPic native macOS SwiftUI app showing translucent NavigationSplitView sidebar, photographic media thumbnail grid with Quick Look, and right Plan Inspector" width="100%">
+  <img src="docs/images/mac-hero.png" alt="GPic v0.5.0 native macOS SwiftUI app showing elevated sidebar account pill, media type filter chips, RAW and photo thumbnail grid with Quick Look, and full-width right Plan Inspector with sticky frosted gradient CTA" width="100%">
 </p>
 
 <table>
@@ -64,7 +65,7 @@ Use the native SwiftUI `GPic.app` (`gpic ui`), the interactive Textual TUI (`gpi
 
 ## Native macOS App (`GPic.app`)
 
-Built with SwiftUI and AppKit ([`macos/DESIGN.md`](macos/DESIGN.md)), `GPic.app` uses native macOS materials (`NavigationSplitView` sidebar vibrancy, unified toolbar, collapsible right Inspector, native `Settings` `⌘,`, `MenuBarExtra`, `NSOpenPanel`, Finder/Dock drag-and-drop, and `Space` Quick Look) and bridges directly to `gpic`'s `schema_version: 1` JSON/NDJSON engine with zero protocol duplication.
+Built with SwiftUI and AppKit ([`macos/DESIGN.md`](macos/DESIGN.md)), `GPic.app` uses native macOS materials (`NavigationSplitView` sidebar vibrancy with elevated account pill, unified toolbar with search, media-type filter chips for `All`/`Photos`/`RAW`/`Videos`, RAW/DNG thumbnails via `CGImageSource` + `QLThumbnailGenerator`, collapsible right Plan Inspector with edge-to-edge controls and a sticky frosted brand-gradient CTA footer, native `Settings` `⌘,`, `MenuBarExtra`, `NSOpenPanel`, Finder/Dock drag-and-drop, and `Space` Quick Look) and bridges directly to `gpic`'s `schema_version: 1` JSON/NDJSON engine with zero protocol duplication.
 
 <table>
 <tr>
@@ -169,8 +170,8 @@ Picks thread concurrency from file sizes (override with `-t`), creates albums by
 </td>
 <td width="33%" valign="top">
 
-#### Companion Android App
-Shares the [`gpic-core`](https://github.com/debakarr/gpic-core) protocol contract with [gpic-android](https://github.com/debakarr/gpic-android) for direct DJI Action 4 USB-C / WiFi and phone uploads.
+#### Companion Mobile Apps
+Shares the [`gpic-core`](https://github.com/debakarr/gpic-core) protocol contract with [gpic-android](https://github.com/debakarr/gpic-android) (DJI Action 4 USB-C / WiFi &amp; phone uploads) and [gpic-ios](https://github.com/debakarr/gpic-ios) (native Swift 6 iPhone &amp; iPad app).
 
 </td>
 </tr>
@@ -301,10 +302,10 @@ Requires macOS 14+ and `gpic-desktop` installed in `PATH` (or configured under `
 
 **Option A — Prebuilt Apple Silicon app (GitHub Releases):**
 
-Download `GPic-0.4.1-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
+Download `GPic-0.5.0-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
 
 ```bash
-unzip GPic-0.4.1-macos-arm64.zip -d /Applications
+unzip GPic-0.5.0-macos-arm64.zip -d /Applications
 xattr -dr com.apple.quarantine /Applications/GPic.app
 gpic ui ./DJI_Trip
 ```
@@ -336,21 +337,21 @@ uv build
 
 Prebuilt artifacts are attached to each [GitHub Release](https://github.com/debakarr/gpic-desktop/releases) (and Python packages are published to [PyPI](https://pypi.org/project/gpic-desktop/)):
 
-- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.4.1-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
-- **Python CLI / TUI:** `gpic_desktop-0.4.1-py3-none-any.whl` and `gpic_desktop-0.4.1.tar.gz`
+- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.5.0-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
+- **Python CLI / TUI:** `gpic_desktop-0.5.0-py3-none-any.whl` and `gpic_desktop-0.5.0.tar.gz`
 
 Install directly from a downloaded Python release artifact:
 
 ```bash
-pip install gpic_desktop-0.4.1-py3-none-any.whl
+pip install gpic_desktop-0.5.0-py3-none-any.whl
 # or with TUI extras
-pip install "gpic_desktop-0.4.1-py3-none-any.whl[tui]"
+pip install "gpic_desktop-0.5.0-py3-none-any.whl[tui]"
 ```
 
 Build locally from source:
 
 ```bash
-uv build                        # outputs dist/gpic_desktop-0.4.1-py3-none-any.whl and dist/gpic_desktop-0.4.1.tar.gz
+uv build                        # outputs dist/gpic_desktop-0.5.0-py3-none-any.whl and dist/gpic_desktop-0.5.0.tar.gz
 ./macos/scripts/build_app.sh    # outputs macos/build/GPic.app
 ```
 
@@ -369,6 +370,7 @@ uv build                        # outputs dist/gpic_desktop-0.4.1-py3-none-any.w
 - [Changelog](CHANGELOG.md): release history and deprecation policy
 - [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core): canonical protobuf schemas, protocol spec, and conformance fixtures
 - [`debakarr/gpic-android`](https://github.com/debakarr/gpic-android): Android companion app for DJI Action 4 & phone uploads
+- [`debakarr/gpic-ios`](https://github.com/debakarr/gpic-ios): Native Swift 6 iPhone & iPad companion app
 
 ## Credits
 

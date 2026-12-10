@@ -4,6 +4,15 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.5.0] - 2026-12-10
+
+### Improved
+- **Native macOS App (`GPic.app`) — Nano Banana 3 Tahoe Redesign**:
+  - **Plan Inspector:** Added a 3-column summary metric card (`Files`, `Total Size`, `Threads`), full-width edge-to-edge `Target Account` / `Quality` / `Albums` pickers, inline `Auto threads` toggle row, and a sticky frosted `.regularMaterial` bottom CTA footer with GPic's indigo-to-sapphire-to-emerald brand gradient (switching to destructive red `Review & Upload…` when `Delete after upload` is enabled).
+  - **Queue Grid & RAW Previews:** Added inline media-type filter chips (`All`, `Photos`, `RAW`, `Videos`) with live counts, hover elevation and top-left selection checkmarks, dark frosted corner badges, brand-gradient drop canvas, and real RAW/DNG thumbnail rendering via `CGImageSource` with `QLThumbnailGenerator` fallback.
+  - **Sidebar & Transfers:** Added an elevated bottom `SidebarAccountPill` with emerald verified indicator, sapphire-tinted toolbar upload action, and brand-gradient progress tracks across overall and per-file transfer bars.
+  - Regenerated macOS README screenshots (`docs/images/mac-hero.png`, `mac-transfers.png`, `mac-accounts-doctor.png`) and verified `minos 14.0, sdk 27.2` linkage + 20/20 Swift core tests.
+
 ## [0.4.1] - 2026-12-10
 
 ### Changed
