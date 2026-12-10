@@ -938,3 +938,136 @@ def test_tui_accepts_short_f_and_rejects_saver_quota_conflict(
     res_conflict = runner.invoke(cli, ["tui", "--saver", "--quota"])
     assert res_conflict.exit_code == 2
     assert "cannot be used together" in res_conflict.stderr
+
+
+def test_cli_history_human_empty_and_table(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    cfg_path = isolated_env["cfg_path"]
+    mgr = ConfigManager(cfg_path)
+    mgr.add_credential(make_auth("alice@example.com"))
+    mgr.set_active("alice@example.com")
+
+    res_empty = runner.invoke(cli, ["history"])
+    assert res_empty.exit_code == 0
+    assert "No run history yet." in res_empty.stdout
+
+    mgr.append_run_history(
+        {
+            "timestamp": "2026-12-01T10:00:00+00:00",
+            "account_email": "alice@example.com",
+            "total_files": 5,
+            "uploaded": 4,
+            "skipped": 1,
+            "failed": 0,
+            "cancelled": 0,
+            "deleted": 2,
+            "total_bytes": 2048,
+            "elapsed_seconds": 1.5,
+            "status": "completed",
+            "roots": ["/tmp/dcim"],
+            "failed_paths": [],
+            "output_dir": "/tmp/dcim",
+        }
+    )
+    mgr.append_run_history(
+        {
+            "timestamp": "2026-12-02T12:30:00+00:00",
+            "account_email": "alice@example.com",
+            "total_files": 3,
+            "uploaded": 2,
+            "skipped": 0,
+            "failed": 1,
+            "cancelled": 0,
+            "deleted": 0,
+            "total_bytes": 4096,
+            "elapsed_seconds": 2.25,
+            "status": "completed_with_errors",
+            "roots": ["/tmp/trip"],
+            "failed_paths": ["/tmp/trip/bad.jpg"],
+            "output_dir": "/tmp/trip",
+        }
+    )
+
+    res_all = runner.invoke(cli, ["history"])
+    assert res_all.exit_code == 0
+    assert "Run History" in res_all.stdout
+    for hdr in ("Timestamp", "Account", "Status", "U/S/F/D", "Bytes", "Duration"):
+        assert hdr in res_all.stdout
+    assert "…" not in res_all.stdout
+    assert "2026-12-02 12:30" in res_all.stdout
+    assert "2026-12-01 10:00" in res_all.stdout
+    assert "alice@example" in res_all.stdout
+    assert "completed" in res_all.stdout
+    assert "2/0/1/0" in res_all.stdout
+    assert "4/1/0/2" in res_all.stdout
+    assert "4.0KB" in res_all.stdout
+    assert "2.25s" in res_all.stdout
+    _assert_no_secrets(res_all.output)
+
+    res_wide = runner.invoke(cli, ["history"], env={"COLUMNS": "120"})
+    assert res_wide.exit_code == 0
+    assert "alice@example.com" in res_wide.stdout
+    assert "completed_with_errors" in res_wide.stdout
+
+    res_lim = runner.invoke(cli, ["history", "--limit", "1"])
+    assert res_lim.exit_code == 0
+    assert "2026-12-02 12:30" in res_lim.stdout
+    assert "2026-12-01 10:00" not in res_lim.stdout
+
+
+def test_cli_ui_macos_launch_missing_and_non_macos(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    popen_calls: list[list[str]] = []
+
+    def fake_popen(cmd, *args, **kwargs):
+        popen_calls.append(list(cmd))
+        return object()
+
+    monkeypatch.setattr(cli_mod.subprocess, "Popen", fake_popen)
+
+    # 1. macOS search order includes GPIC_APP_PATH, /Applications, ~/Applications, repo macos/build
+    fake_app = tmp_path / "CustomGPic.app"
+    fake_app.mkdir()
+    monkeypatch.setenv("GPIC_APP_PATH", str(fake_app))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    candidates = cli_mod._macos_app_candidates()
+    assert candidates[0] == fake_app
+    assert candidates[1] == Path("/Applications/GPic.app")
+    assert candidates[2] == tmp_path / "home" / "Applications" / "GPic.app"
+    assert candidates[3] == Path(cli_mod.__file__).resolve().parent.parent / "macos" / "build" / "GPic.app"
+
+    # 2. macOS app found (no paths and with paths)
+    monkeypatch.setattr(cli_mod.platform, "system", lambda: "Darwin")
+    res_no_paths = runner.invoke(cli, ["ui"])
+    assert res_no_paths.exit_code == 0
+    assert "Launching GPic.app..." in res_no_paths.stdout
+    assert popen_calls[-1] == ["open", str(fake_app)]
+
+    res_with_paths = runner.invoke(cli, ["ui", "/tmp/a.jpg", "/tmp/folder"])
+    assert res_with_paths.exit_code == 0
+    assert "Launching GPic.app..." in res_with_paths.stdout
+    assert popen_calls[-1] == ["open", "-a", str(fake_app), "/tmp/a.jpg", "/tmp/folder"]
+
+    # 3. macOS app missing -> clear build + tui hint, exit 2
+    popen_calls.clear()
+    monkeypatch.setattr(cli_mod, "_macos_app_candidates", lambda: [tmp_path / "missing.app"])
+    res_missing = runner.invoke(cli, ["ui"])
+    assert res_missing.exit_code == 2
+    assert "./macos/scripts/build_app.sh" in res_missing.stderr
+    assert "gpic tui" in res_missing.stderr
+    assert popen_calls == []
+
+    # 4. Non-macOS -> exact hint to stderr, exit 2
+    monkeypatch.setattr(cli_mod.platform, "system", lambda: "Linux")
+    res_linux = runner.invoke(cli, ["ui"])
+    assert res_linux.exit_code == 2
+    assert (
+        "Native GPic.app is currently macOS-only. Run 'gpic tui' for the interactive terminal UI."
+        in res_linux.stderr
+    )
+    assert popen_calls == []
+
+    # 5. gpic tui still coexists cleanly
+    assert runner.invoke(cli, ["tui", "--help"]).exit_code == 0

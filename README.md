@@ -5,11 +5,12 @@
 <h1 align="center">gpic-desktop</h1>
 
 <p align="center">
-  <b>Push photos and videos to Google Photos — fast, resumable, and scriptable.</b><br>
-  A cross-platform Python CLI and interactive Textual TUI backed by a presentation-free upload engine and the shared <code>gpic-core</code> protocol contract.
+  <b>Push photos and videos to Google Photos — fast, resumable, and native.</b><br>
+  A native SwiftUI macOS application (<code>GPic.app</code>), cross-platform Python CLI, and interactive Textual TUI backed by one presentation-free upload engine and the shared <code>gpic-core</code> protocol contract.
 </p>
 
 <p align="center">
+  <img alt="macOS SwiftUI" src="https://img.shields.io/badge/macOS-SwiftUI%20App-0071e3?style=flat-square&logo=apple&logoColor=white">
   <img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white">
   <img alt="Click + Rich + Textual" src="https://img.shields.io/badge/CLI%20%2B%20TUI-Click%20%7C%20Rich%20%7C%20Textual-0f766e?style=flat-square">
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-555?style=flat-square">
@@ -18,16 +19,17 @@
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> ·
+  <a href="#native-macos-app">macOS App</a> ·
+  <a href="#features">CLI & TUI</a> ·
   <a href="#get-started">Get started</a> ·
-  <a href="#built-for-automation">Built for automation</a> ·
+  <a href="#built-for-automation">Automation</a> ·
   <a href="#downloads">Downloads</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="https://github.com/debakarr/gpic-android">Android companion</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/tui-hero.svg" alt="gpic interactive Textual TUI showing offline Plan view with account, album mode, visible quality dropdown, threads, and queued files" width="100%">
+  <img src="docs/images/mac-hero.png" alt="GPic native macOS SwiftUI app showing translucent NavigationSplitView sidebar, photographic media thumbnail grid with Quick Look, and right Plan Inspector" width="100%">
 </p>
 
 <table>
@@ -35,7 +37,7 @@
 <td width="25%" valign="top">
 
 ### One engine
-One presentation-free Python engine (`gphotos.core`) aligned with [`gpic-core@core-v1`](https://github.com/debakarr/gpic-core), shared by the CLI, TUI, and automation.
+One presentation-free Python engine (`gphotos.core`) aligned with [`gpic-core@core-v1`](https://github.com/debakarr/gpic-core), shared by the native macOS app, CLI, and TUI.
 
 </td>
 <td width="25%" valign="top">
@@ -47,17 +49,49 @@ Offline `--dry-run` preflight and final reports show exact per-file outcomes, Go
 <td width="25%" valign="top">
 
 ### Safe by default
-Explicit confirmation prompts, verified-only local deletion (`DELETE_VERIFIED`), and automatic secret redaction that never prints tokens.
+Explicit confirmation prompts (`Keep Files` default focus), verified-only local deletion (`DELETE_VERIFIED`), and automatic secret redaction.
 
 </td>
 <td width="25%" valign="top">
 
-### Script & TUI ready
-Strict `--json` and `--json-lines` (`schema_version: 1`) with clean stdout/stderr separation and exit codes, plus an optional Textual TUI.
+### Native Mac, TUI & CLI
+Use the native SwiftUI `GPic.app` (`gpic ui`), the interactive Textual TUI (`gpic tui`), or scriptable `--json` / `--json-lines` side by side.
 
 </td>
 </tr>
 </table>
+
+## Native macOS App (`GPic.app`)
+
+Built with SwiftUI and AppKit ([`macos/DESIGN.md`](macos/DESIGN.md)), `GPic.app` uses native macOS materials (`NavigationSplitView` sidebar vibrancy, unified toolbar, collapsible right Inspector, native `Settings` `⌘,`, `MenuBarExtra`, `NSOpenPanel`, Finder/Dock drag-and-drop, and `Space` Quick Look) and bridges directly to `gpic`'s `schema_version: 1` JSON/NDJSON engine with zero protocol duplication.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Live Transfers (Dark & Light)
+<img src="docs/images/mac-transfers.png" alt="GPic macOS app Transfers view in dark mode with byte-weighted progress bar, speed, ETA, filter chips, and recovery hint" width="100%">
+<br><sub>Streaming NDJSON transfer telemetry with monospaced-digit speed &amp; ETA, live filter counts, per-file progress bars, canonical error hints, <code>Reveal in Finder</code>, and safe Cancel confirmation preserving resume tokens.</sub>
+
+</td>
+<td width="50%" valign="top">
+
+### Accounts &amp; Diagnostics
+<img src="docs/images/mac-accounts-doctor.png" alt="GPic macOS app Accounts and System Diagnostics view showing verified photos.native accounts and gpic doctor checks" width="100%">
+<br><sub>Masked <code>SecureField</code> credential onboarding piped via <code>--stdin</code> with live <code>photos.native</code> scope validation, plus built-in <code>gpic doctor</code> offline &amp; online checks.</sub>
+
+</td>
+</tr>
+</table>
+
+| Shortcut | Action |
+|----------|--------|
+| `⌘O` / `⌘⇧O` | Add files / Add folder (`NSOpenPanel`) |
+| `Space` | Quick Look preview of selected photo or video |
+| `⌘⏎` / `⌘.` | Start upload / Cancel active upload (with confirmation) |
+| `⌥⌘I` | Toggle right Plan Inspector |
+| `⌘1`–`⌘5` | Switch Sidebar sections (`Queue`, `Transfers`, `History`, `Accounts`, `Diagnostics`) |
+| `⌘R` / `⌘,` | Refresh & rescan / Native macOS Settings |
 
 ## Features
 
@@ -67,7 +101,7 @@ Strict `--json` and `--json-lines` (`schema_version: 1`) with clean stdout/stder
 
 ### Interactive TUI (`gpic tui`)
 <img src="docs/images/tui-run.svg" alt="gpic TUI Run pane showing full-width byte progress bar, live filter counts, search box, color-coded statuses, and error recovery hint" width="100%">
-<br><sub>Queue, Plan, Run, Accounts, and History tabs built on <code>gphotos.core</code>, with full-width byte progress, live speed/ETA, filter counts, search, inline account validation, safe delete modal, recovery hints, and one-key retry.</sub>
+<br><sub>Coexists alongside <code>GPic.app</code> for SSH, Linux, Windows, and terminal-first workflows: Queue, Plan, Run, Accounts, and History tabs built on <code>gphotos.core</code>.</sub>
 
 </td>
 <td width="50%" valign="top">
@@ -169,8 +203,15 @@ gpic creds list --json
 gpic config set threads 4
 gpic config set quality original
 
-# Launch the interactive Textual TUI (requires gpic[tui])
+# Launch the native macOS SwiftUI app (after building GPic.app)
+gpic ui ./DJI_Trip
+
+# Launch the interactive Textual TUI (requires gpic-desktop[tui], works over SSH / Linux / Windows)
 gpic tui -r -f -a AUTO ./DJI_Trip
+
+# Inspect past run history or all persisted config settings as JSON
+gpic history --json
+gpic config show --json
 ```
 
 | Exit code | Meaning |
@@ -208,7 +249,7 @@ The Textual TUI mirrors CLI flags (`-r`, `-t`, `-a`, `--account`, `--saver`, `--
 - **Zero-UI core.** `gphotos.core` has no dependency on Click, Rich, or Textual; CI runs core conformance tests in an isolated environment without presentation packages installed.
 - **Batched library RPCs & resumable transfer.** Uses SHA-1 dedup (`find_media_by_hashes`), streaming `Content-Range` uploads with 24-hour resume cache, and batched `commit_uploads`.
 - **Auto-detect threads.** Adapts concurrency to file sizes (1–2 for GB+ videos, 3–4 for medium media, 5–8 for small/many photos) unless overridden with `-t N`.
-- **Stack.** Python 3.10+, Click, httpx, protobuf 5+, Rich, optional Textual (`gpic[tui]`), and pytest.
+- **Stack.** Python 3.10+, Click, httpx, protobuf 5+, Rich, optional Textual (`gpic-desktop[tui]`), pytest, plus Swift 6 / SwiftUI / AppKit for the native macOS app (`macos/`).
 
 ## Get started
 
@@ -253,6 +294,22 @@ gpic upload --dry-run -r -a AUTO ./DJI_Trip
 gpic upload -r -a AUTO ./DJI_Trip
 ```
 
+### Build & launch the native macOS app (`GPic.app`)
+
+Requires macOS 14+ and Swift 6 (Xcode or Command Line Tools):
+
+```bash
+# Build, bundle GPic.icns + Info.plist, and ad-hoc codesign macos/build/GPic.app
+./macos/scripts/build_app.sh
+
+# Launch directly or via the CLI
+open macos/build/GPic.app
+gpic ui ./DJI_Trip
+
+# Run Swift core unit tests
+swift test --package-path macos
+```
+
 ### Development & quality gates
 
 ```bash
@@ -289,6 +346,7 @@ uv build   # outputs dist/gpic_desktop-0.3.1-py3-none-any.whl and dist/gpic_desk
 
 ## Documentation
 
+- [Native macOS Design System](macos/DESIGN.md): Apple HIG / `awesome-design-md` tokens, materials, typography, shortcuts, and component specs for `GPic.app`
 - [JSON Output & Exit Codes](docs/json-output.md): `schema_version: 1` envelopes, NDJSON event stream, stream separation, and exit codes
 - [Shared Core Architecture ADR](docs/architecture/0001-shared-core-strategy.md): contract-only sharing strategy (`gpic-core@core-v1`), versioning, and CI verification
 - [Changelog](CHANGELOG.md): release history and deprecation policy

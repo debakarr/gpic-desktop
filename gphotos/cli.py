@@ -7,6 +7,7 @@ import platform
 import shlex
 import signal
 import stat
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -468,6 +469,100 @@ def status(ctx, json_output, no_color):
     """Show offline account, config, last run, and resume status."""
     config = _get_config(ctx, json_output=json_output, command="status")
     _show_status(config, json_output=json_output)
+
+
+@cli.command()
+@click.option(
+    "--limit",
+    default=20,
+    type=int,
+    show_default=True,
+    help="Maximum number of recent runs to show",
+)
+@click.option("--json", "json_output", is_flag=True, help="Output run history as JSON")
+@click.option("--no-color", is_flag=True, help="Disable ANSI colors")
+@click.pass_context
+def history(ctx, limit, json_output, no_color):
+    """Show recent upload runs from local run history."""
+    config = _get_config(ctx, json_output=json_output, command="history")
+    if limit < 1:
+        msg = "--limit must be at least 1."
+        click.echo(f"Error: {msg}", err=True)
+        if json_output:
+            _emit_json(
+                {
+                    "schema_version": 1,
+                    "command": "history",
+                    "ok": False,
+                    "history_path": str(config.run_history_path),
+                    "entries": [],
+                    "error": {
+                        "code": "usage_error",
+                        "message": msg,
+                        "hint": "Pass a positive integer for --limit (e.g. --limit 20).",
+                    },
+                }
+            )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    entries = config.load_run_history(limit=limit)
+    for cred in config.config.credentials:
+        entries = _redact_obj(entries, cred=cred)
+
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "history",
+                "ok": True,
+                "history_path": str(config.run_history_path),
+                "entries": entries,
+            }
+        )
+        return
+
+    if not entries:
+        click.echo("No run history yet.")
+        return
+
+    eff_no_color = _resolve_no_color(ctx, no_color)
+    table = Table(title="Run History", show_header=True)
+    table.add_column("Timestamp", no_wrap=True)
+    table.add_column("Account", overflow="fold")
+    table.add_column("Status", overflow="fold")
+    table.add_column("U/S/F/D", no_wrap=True)
+    table.add_column("Bytes", justify="right", no_wrap=True)
+    table.add_column("Duration", justify="right", no_wrap=True)
+
+    status_styles = {
+        "completed": "green",
+        "completed_with_errors": "red",
+        "cancelled": "yellow",
+    }
+
+    for entry in entries:
+        raw_ts = str(entry.get("timestamp") or "").strip()
+        short_ts = raw_ts[:16].replace("T", " ") if (len(raw_ts) >= 16 and "T" in raw_ts) else (raw_ts or "-")
+        run_status = str(entry.get("status") or "-")
+        counts = (
+            f"{int(entry.get('uploaded', 0) or 0)}/"
+            f"{int(entry.get('skipped', 0) or 0)}/"
+            f"{int(entry.get('failed', 0) or 0)}/"
+            f"{int(entry.get('deleted', 0) or 0)}"
+        )
+        total_bytes = format_size(int(entry.get("total_bytes", 0) or 0))
+        elapsed = float(entry.get("elapsed_seconds", 0.0) or 0.0)
+        table.add_row(
+            Text(short_ts),
+            Text(str(entry.get("account_email") or "-")),
+            Text(run_status, style=status_styles.get(run_status, "")),
+            Text(counts),
+            Text(total_bytes),
+            Text(f"{elapsed:.2f}s"),
+        )
+
+    _make_console(no_color=eff_no_color).print(table)
 
 
 @cli.command()
@@ -965,20 +1060,35 @@ def config_group():
 
 
 @config_group.command("show")
+@click.option("--json", "json_output", is_flag=True, help="Output settings as JSON")
 @click.option("--no-color", is_flag=True, help="Disable ANSI colors")
 @click.pass_context
-def config_show(ctx, no_color):
+def config_show(ctx, json_output, no_color):
     """Show configuration settings and file paths."""
-    config = _get_config(ctx)
-    cache = UploadCache()
+    config = _get_config(ctx, json_output=json_output, command="config show")
     settings = config.settings_dict()
 
+    if json_output:
+        _emit_json(
+            {
+                "schema_version": 1,
+                "command": "config show",
+                "ok": True,
+                "config_path": str(config.config_path),
+                "values": settings,
+            }
+        )
+        return
+
+    cache = UploadCache()
     click.echo(f"Config file: {config.config_path}")
     click.echo(f"Last run file: {config.last_run_path}")
     click.echo(f"Resume cache file: {cache.path}")
     click.echo("")
     for key in CONFIG_KEYS:
         val = settings[key]
+        if key == "proxy" and val:
+            val = _redact_secrets(val)
         if key == "threads" and val == "0":
             display = "0 (auto)"
         elif not val:
@@ -2139,3 +2249,59 @@ def tui(ctx, paths, recursive, threads, album, account, saver, quota, force, del
     )
     if exit_code:
         ctx.exit(exit_code)
+
+
+def _macos_app_candidates() -> list[Path]:
+    candidates: list[Path] = []
+    env_path = os.environ.get("GPIC_APP_PATH", "").strip()
+    if env_path:
+        candidates.append(Path(env_path).expanduser())
+    candidates.extend(
+        [
+            Path("/Applications/GPic.app"),
+            Path.home() / "Applications" / "GPic.app",
+            Path(__file__).resolve().parent.parent / "macos" / "build" / "GPic.app",
+        ]
+    )
+    return candidates
+
+
+def _find_macos_app() -> Optional[Path]:
+    for candidate in _macos_app_candidates():
+        if candidate.exists():
+            return candidate
+    return None
+
+
+@cli.command()
+@click.argument("paths", nargs=-1, required=False)
+@click.pass_context
+def ui(ctx, paths):
+    """Launch the native macOS GPic.app desktop application."""
+    if platform.system() != "Darwin":
+        click.echo(
+            "Native GPic.app is currently macOS-only. Run 'gpic tui' for the interactive terminal UI.",
+            err=True,
+        )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    app_path = _find_macos_app()
+    if app_path is None:
+        click.echo(
+            "Error: GPic.app not found.\n"
+            "Build it with: ./macos/scripts/build_app.sh\n"
+            "Or run the interactive terminal UI instead: gpic tui",
+            err=True,
+        )
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+
+    cmd = ["open", "-a", str(app_path), *paths] if paths else ["open", str(app_path)]
+    try:
+        subprocess.Popen(cmd)
+    except OSError as e:
+        click.echo(f"Error: Failed to launch {app_path}: {e}", err=True)
+        ctx.exit(EXIT_USAGE_ERROR)
+        return
+    click.echo("Launching GPic.app...")

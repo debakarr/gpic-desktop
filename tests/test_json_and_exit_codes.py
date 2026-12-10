@@ -788,3 +788,158 @@ def test_doctor_json_schema_and_exit_codes(
     assert doc_ok["summary"]["error"] == 0
     assert doc_ok["error"] is None
     _assert_no_secrets(res_ok.stdout)
+
+
+def test_config_show_json_schema_consistency_and_proxy_redaction(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    cfg_path = isolated_env["cfg_path"]
+
+    # Default config
+    res_default = runner.invoke(cli, ["config", "show", "--json"])
+    assert res_default.exit_code == 0
+    assert res_default.stderr == ""
+    doc_default = json.loads(res_default.stdout)
+    assert doc_default == {
+        "schema_version": 1,
+        "command": "config show",
+        "ok": True,
+        "config_path": str(cfg_path),
+        "values": {
+            "account": "",
+            "threads": "0",
+            "recursive": "false",
+            "quality": "original",
+            "proxy": "",
+            "delete": "keep",
+        },
+    }
+
+    # Populated config with proxy credentials and stored auth secrets
+    mgr = _seed_account(cfg_path, "alice@example.com")
+    mgr.set_setting("threads", "6")
+    mgr.set_setting("recursive", "true")
+    mgr.set_setting("quality", "saver")
+    mgr.set_setting("proxy", "http://alice:superproxysecret@proxy.local:8080")
+    mgr.set_setting("delete", "delete_verified")
+
+    res_pop = runner.invoke(cli, ["--no-color", "config", "show", "--json"])
+    assert res_pop.exit_code == 0
+    assert res_pop.stderr == ""
+    doc_pop = json.loads(res_pop.stdout)
+    assert set(doc_pop.keys()) == {"schema_version", "command", "ok", "config_path", "values"}
+    assert doc_pop["schema_version"] == 1
+    assert doc_pop["command"] == "config show"
+    assert doc_pop["ok"] is True
+    assert doc_pop["config_path"] == str(cfg_path)
+    assert doc_pop["values"] == {
+        "account": "alice@example.com",
+        "threads": "6",
+        "recursive": "true",
+        "quality": "saver",
+        "proxy": "http://[REDACTED]:[REDACTED]@proxy.local:8080",
+        "delete": "delete_verified",
+    }
+    _assert_no_secrets(res_pop.stdout, "superproxysecret")
+
+    # Every key/value matches `gpic config get KEY --json`
+    for key, val in doc_pop["values"].items():
+        res_get = runner.invoke(cli, ["config", "get", key, "--json"])
+        assert res_get.exit_code == 0
+        assert json.loads(res_get.stdout)["value"] == val
+
+    # Human mode also redacts proxy credentials
+    res_human = runner.invoke(cli, ["config", "show"])
+    assert res_human.exit_code == 0
+    _assert_no_secrets(res_human.stdout, "superproxysecret")
+    assert "[REDACTED]:[REDACTED]@proxy.local:8080" in res_human.stdout
+
+
+def test_history_json_empty_populated_limit_and_no_secrets(
+    runner: CliRunner, isolated_env: dict[str, Path]
+):
+    cfg_path = isolated_env["cfg_path"]
+    mgr = _seed_account(cfg_path, "alice@example.com")
+
+    # Empty history
+    res_empty = runner.invoke(cli, ["history", "--json"])
+    assert res_empty.exit_code == 0
+    assert res_empty.stderr == ""
+    doc_empty = json.loads(res_empty.stdout)
+    assert doc_empty == {
+        "schema_version": 1,
+        "command": "history",
+        "ok": True,
+        "history_path": str(mgr.run_history_path),
+        "entries": [],
+    }
+
+    # Seed 3 runs including sensitive data that must be stripped/redacted
+    for idx in range(1, 4):
+        mgr.append_run_history(
+            {
+                "timestamp": f"2026-12-0{idx}T10:00:00+00:00",
+                "account_email": "alice@example.com",
+                "total_files": idx,
+                "uploaded": idx,
+                "skipped": 0,
+                "failed": 0,
+                "cancelled": 0,
+                "deleted": 0,
+                "total_bytes": idx * 1024,
+                "elapsed_seconds": float(idx) * 0.5,
+                "status": "completed",
+                "roots": [f"/tmp/run_{idx}"],
+                "failed_paths": [
+                    f"/tmp/http://u:proxysecret@host/{SECRET_ANDROID_ID}/{SECRET_TOKEN}"
+                ],
+                "output_dir": f"/tmp/run_{idx}",
+                "auth_string": make_auth(),
+            }
+        )
+
+    res_all = runner.invoke(cli, ["history", "--json"])
+    assert res_all.exit_code == 0
+    assert res_all.stderr == ""
+    doc_all = json.loads(res_all.stdout)
+    assert set(doc_all.keys()) == {"schema_version", "command", "ok", "history_path", "entries"}
+    assert doc_all["schema_version"] == 1
+    assert doc_all["command"] == "history"
+    assert doc_all["ok"] is True
+    assert doc_all["history_path"] == str(mgr.run_history_path)
+    assert len(doc_all["entries"]) == 3
+    assert doc_all["entries"][0]["timestamp"] == "2026-12-03T10:00:00+00:00"
+    for entry in doc_all["entries"]:
+        assert "auth_string" not in entry
+        assert {
+            "timestamp",
+            "account_email",
+            "total_files",
+            "uploaded",
+            "skipped",
+            "failed",
+            "cancelled",
+            "deleted",
+            "total_bytes",
+            "elapsed_seconds",
+            "status",
+            "roots",
+            "failed_paths",
+            "output_dir",
+        }.issuperset(entry.keys())
+    _assert_no_secrets(res_all.stdout, "proxysecret")
+
+    # --limit truncates to most recent N
+    res_lim = runner.invoke(cli, ["history", "--limit", "2", "--json"])
+    assert res_lim.exit_code == 0
+    assert res_lim.stderr == ""
+    doc_lim = json.loads(res_lim.stdout)
+    assert len(doc_lim["entries"]) == 2
+    assert [e["uploaded"] for e in doc_lim["entries"]] == [3, 2]
+
+    # Invalid --limit exits 2 with JSON error envelope
+    res_bad = runner.invoke(cli, ["history", "--limit", "0", "--json"])
+    assert res_bad.exit_code == 2
+    doc_bad = json.loads(res_bad.stdout)
+    assert doc_bad["ok"] is False
+    assert doc_bad["error"]["code"] == "usage_error"

@@ -178,6 +178,29 @@ Unknown key (exit `2`):
 
 ---
 
+## `gpic config show --json`
+
+Returns all persisted configuration defaults with proxy credentials redacted. Value strings match `gpic config get KEY --json`.
+
+```json
+{
+  "schema_version": 1,
+  "command": "config show",
+  "ok": true,
+  "config_path": "/path/to/config.json",
+  "values": {
+    "account": "alice@example.com",
+    "threads": "0",
+    "recursive": "false",
+    "quality": "original",
+    "proxy": "http://[REDACTED]:[REDACTED]@proxy.local:8080",
+    "delete": "keep"
+  }
+}
+```
+
+---
+
 ## `gpic status --json`
 
 Offline summary of active account, config/cache paths, last run, and resumable session count (never includes tokens or `androidId`).
@@ -194,6 +217,39 @@ Offline summary of active account, config/cache paths, last run, and resumable s
   "last_run": null,
   "resumable_sessions": 0,
   "resume_cache_path": "/path/to/upload_cache.json"
+}
+```
+
+---
+
+## `gpic history [--limit N] --json`
+
+Returns up to `N` recent runs (default `20`) from `run_history.json` (falling back to `last_run.json` when no history entries exist yet). Entries include sanitized keys only and never contain tokens, `androidId`, or proxy credentials.
+
+```json
+{
+  "schema_version": 1,
+  "command": "history",
+  "ok": true,
+  "history_path": "/path/to/run_history.json",
+  "entries": [
+    {
+      "timestamp": "2026-12-01T10:00:00+00:00",
+      "account_email": "alice@example.com",
+      "total_files": 10,
+      "uploaded": 8,
+      "skipped": 1,
+      "failed": 1,
+      "cancelled": 0,
+      "deleted": 0,
+      "total_bytes": 123456,
+      "elapsed_seconds": 4.25,
+      "status": "completed_with_errors",
+      "roots": ["/abs/path/DCIM"],
+      "failed_paths": ["/abs/path/DCIM/bad.jpg"],
+      "output_dir": "/abs/path/DCIM"
+    }
+  ]
 }
 ```
 
