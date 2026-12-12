@@ -575,6 +575,7 @@ final class GPicCoreTests: XCTestCase {
             force: true,
             deletePolicy: .deleteVerified,
             sortSize: true,
+            stage: true,
             proxy: "http://127.0.0.1:8080"
         )
         let dryArgs = GpicCLI.buildUploadArgs(options: dryRunOptions, dryRun: true, jsonLines: false)
@@ -592,6 +593,7 @@ final class GPicCoreTests: XCTestCase {
                 "-f",
                 "-d",
                 "--sort-size",
+                "--stage",
                 "--proxy", "http://127.0.0.1:8080",
                 "/Photos/Trip",
             ]

@@ -231,6 +231,10 @@ public actor GpicCLI {
             args.append("--sort-size")
         }
 
+        if options.stage {
+            args.append("--stage")
+        }
+
         if let proxy = options.proxy?.trimmingCharacters(in: .whitespacesAndNewlines), !proxy.isEmpty {
             args.append("--proxy")
             args.append(proxy)

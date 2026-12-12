@@ -11,7 +11,7 @@ fi
 
 APP_NAME="GPic"
 BUNDLE_ID="com.gpic.desktop"
-APP_VERSION="0.5.0"
+APP_VERSION="0.6.0"
 BUILD_ROOT="$MACOS_DIR/build"
 APP_DIR="$BUILD_ROOT/${APP_NAME}.app"
 CONTENTS_DIR="$APP_DIR/Contents"

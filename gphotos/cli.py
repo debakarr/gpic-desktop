@@ -1586,6 +1586,12 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
 @click.option("-a", "--album", default="", metavar="NAME", help="Add to album (or AUTO for folder-based)")
 @click.option("--account", default="", metavar="EMAIL", help="Account email to use (default: active account)")
 @click.option("--sort-size", is_flag=True, help="Process largest files first")
+@click.option(
+    "--stage",
+    is_flag=True,
+    default=False,
+    help="Copy sequentially to local SSD while hashing before upload (faster for external drives & USB-C cameras)",
+)
 # Transfer, quality & policy
 @click.option("-t", "--threads", default=None, type=int, metavar="N", help="Upload threads (0..32, 0=auto)")
 @click.option("-f", "--force", is_flag=True, default=None, help="Upload even if file already exists")
@@ -1609,7 +1615,7 @@ def _classify_run_exit(run_result: RunResult) -> tuple[int, Optional[dict[str, O
 )
 @click.pass_context
 def upload(
-    ctx, paths, recursive, album, account, sort_size,
+    ctx, paths, recursive, album, account, sort_size, stage,
     threads, force, delete, saver, quota, proxy,
     dry_run, yes, show_all, quiet, no_color, json_output, json_lines, log_file,
 ):
@@ -1917,6 +1923,7 @@ def upload(
             use_quota=eff_quota,
             proxy=eff_proxy,
             sort_size=sort_size,
+            stage=bool(stage),
         )
         upload_plan = core_plan(
             scan_result,
@@ -1940,6 +1947,8 @@ def upload(
             _print_preflight(upload_plan, err=json_mode, show_all=show_all)
             if sort_size:
                 click.echo("Sorting: largest files first", err=json_mode)
+            if stage:
+                click.echo("Staging: single-pass local copy + hash enabled", err=json_mode)
 
         if dry_run:
             if not eff_quiet:

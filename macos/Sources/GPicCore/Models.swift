@@ -1113,6 +1113,7 @@ public struct UploadRequestOptions: Sendable, Codable, Equatable {
     public var force: Bool
     public var deletePolicy: DeletePolicyMode
     public var sortSize: Bool
+    public var stage: Bool
     public var proxy: String?
 
     public init(
@@ -1126,6 +1127,7 @@ public struct UploadRequestOptions: Sendable, Codable, Equatable {
         force: Bool = false,
         deletePolicy: DeletePolicyMode = .keep,
         sortSize: Bool = false,
+        stage: Bool = false,
         proxy: String? = nil
     ) {
         self.paths = paths
@@ -1138,6 +1140,7 @@ public struct UploadRequestOptions: Sendable, Codable, Equatable {
         self.force = force
         self.deletePolicy = deletePolicy
         self.sortSize = sortSize
+        self.stage = stage
         self.proxy = proxy
     }
 }

@@ -4,6 +4,19 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **Single-Pass Local Staging (`--stage` & macOS Inspector Toggle)**:
+  - Added `--stage` to `gpic upload` and a **"Stage locally (copy + hash once)"** toggle in `GPic.app`'s Plan Inspector (with automatic external-volume detection hint for `/Volumes/...` drives and USB-C cameras).
+  - Reads removable media sequentially (`max_workers=1`) in a single pass—computing SHA-1 while copying 1 MiB chunks to a per-run local SSD staging folder under a rolling 8 GiB budget—then uploads at full multi-threaded speed from local NVMe and cleans up each staged copy immediately after commit or skip.
+- **Persistent Hash & Checked Cache (`MediaHashCache`) + Serialized External Hashing**:
+  - Persists `(basename, size, mtime_ns) → sha1` and 30-day per-account confirmed `media_key` entries in `media_cache.json` (`0600` permissions) so repeat runs on the same external drive or SD card skip already-backed-up files without re-reading over USB (always performing a live remote check when `-d/--delete` is enabled).
+  - Automatically serializes direct hashing (`max_workers=1`) when inputs reside on external/removable volumes to eliminate USB/SD seek thrashing even when `--stage` is off.
+
+### Fixed
+- Fixed `_drain_uploads` in `gphotos/upload.py` mutating a local reference instead of removing completed futures in-place, which could append a fast-completing `UploadResult` twice.
+
 ## [0.5.0] - 2026-12-10
 
 ### Improved

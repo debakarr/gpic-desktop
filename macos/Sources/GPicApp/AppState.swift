@@ -120,6 +120,7 @@ enum TransferFilter: String, CaseIterable, Identifiable {
 
 enum TransferFileStatus: String, Sendable, Equatable {
     case pending
+    case staging
     case hashing
     case checking
     case resuming
@@ -132,6 +133,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
 
     static func fromProgressStatus(_ raw: String) -> TransferFileStatus {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "staging": return .staging
         case "hashing": return .hashing
         case "checking": return .checking
         case "resuming": return .resuming
@@ -157,6 +159,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
     var label: String {
         switch self {
         case .pending: return "Pending"
+        case .staging: return "Staging"
         case .hashing: return "Hashing"
         case .checking: return "Checking"
         case .resuming: return "Resuming"
@@ -172,7 +175,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
     var tone: StatusTone {
         switch self {
         case .uploaded: return .success
-        case .hashing, .checking, .resuming, .uploading, .committing: return .info
+        case .staging, .hashing, .checking, .resuming, .uploading, .committing: return .info
         case .skipped: return .warning
         case .failed: return .error
         case .pending, .cancelled: return .neutral
@@ -182,6 +185,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
     var sfSymbol: String {
         switch self {
         case .pending: return "clock"
+        case .staging: return "externaldrive.badge.timemachine"
         case .hashing: return "number"
         case .checking: return "magnifyingglass"
         case .resuming: return "arrow.clockwise.circle.fill"
@@ -196,7 +200,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
 
     var isActive: Bool {
         switch self {
-        case .pending, .hashing, .checking, .resuming, .uploading, .committing:
+        case .pending, .staging, .hashing, .checking, .resuming, .uploading, .committing:
             return true
         case .uploaded, .skipped, .failed, .cancelled:
             return false
@@ -205,7 +209,7 @@ enum TransferFileStatus: String, Sendable, Equatable {
 
     var isInFlight: Bool {
         switch self {
-        case .hashing, .checking, .resuming, .uploading, .committing:
+        case .staging, .hashing, .checking, .resuming, .uploading, .committing:
             return true
         default:
             return false
@@ -302,7 +306,21 @@ final class AppState {
     var force: Bool = false
     var deletePolicy: DeletePolicyMode = .keep
     var sortSize: Bool = false
+    var stageLocally: Bool = false
     var proxy: String = ""
+
+    /// True when any queued root or planned file resides on a mounted external / removable volume.
+    var hasExternalVolumeQueued: Bool {
+        let candidates = queuedRoots + (dryRunPlan?.files.map(\.path) ?? [])
+        return candidates.contains { path in
+            guard path.hasPrefix("/Volumes/") else { return false }
+            let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+            guard parts.count >= 2 else { return false }
+            let volRoot = "/Volumes/\(parts[1])"
+            let resolved = URL(fileURLWithPath: volRoot).resolvingSymlinksInPath().path
+            return resolved != "/"
+        }
+    }
 
     // MARK: Live Transfers
 
@@ -339,7 +357,7 @@ final class AppState {
 
     var configShow: ConfigShowResponse?
     var statusResponse: StatusResponse?
-    var cliVersion: String = "0.5.0"
+    var cliVersion: String = "0.6.0"
     var resolvedCLIPath: String = ""
     var customCLIPath: String = ""
 
@@ -791,6 +809,7 @@ final class AppState {
             force: force,
             deletePolicy: deletePolicy,
             sortSize: sortSize,
+            stage: stageLocally,
             proxy: proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : proxy
         )
     }

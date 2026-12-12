@@ -335,6 +335,22 @@ struct PlanInspectorView: View {
                         appState.refreshPlan()
                     }
 
+                Toggle("Stage locally (copy + hash once)", isOn: Bindable(appState).stageLocally)
+                    .toggleStyle(.checkbox)
+                    .font(DesignFont.callout)
+                    .help("Sequentially copies files to local SSD while hashing, avoiding double USB reads on external drives and cameras.")
+
+                if appState.hasExternalVolumeQueued && !appState.stageLocally {
+                    HStack(spacing: 5) {
+                        Image(systemName: "externaldrive.connected.to.line.below")
+                            .font(.caption2)
+                        Text("External drive detected — staging speeds up USB/SD transfers")
+                            .font(DesignFont.caption)
+                    }
+                    .foregroundStyle(DesignColors.brandSapphire)
+                    .padding(.leading, 20)
+                }
+
                 Toggle("Force re-upload (skip dedup)", isOn: Bindable(appState).force)
                     .toggleStyle(.checkbox)
                     .font(DesignFont.callout)

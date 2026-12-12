@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import stat
 import threading
@@ -88,6 +89,7 @@ class UploadOptions:
     use_quota: bool = False
     proxy: str = ""
     sort_size: bool = False
+    stage: bool = False
 
 
 @dataclass(frozen=True)
@@ -939,19 +941,33 @@ def run(
             errors.append(err)
             _notify(observer, err)
 
-    manager = mgr_factory(
-        credential=upload_plan.credential,
-        threads=upload_plan.threads,
-        force=upload_plan.options.force,
-        recursive=upload_plan.options.recursive,
-        saver=upload_plan.options.saver,
-        use_quota=upload_plan.options.use_quota,
-        proxy=upload_plan.options.proxy,
-        album_name=upload_plan.album_name,
-        album_auto=(upload_plan.album_mode == "auto"),
-        delete_after=False,
-        on_event=_on_manager_event,
-    )
+    mgr_kwargs: dict[str, Any] = {
+        "credential": upload_plan.credential,
+        "threads": upload_plan.threads,
+        "force": upload_plan.options.force,
+        "recursive": upload_plan.options.recursive,
+        "saver": upload_plan.options.saver,
+        "use_quota": upload_plan.options.use_quota,
+        "proxy": upload_plan.options.proxy,
+        "album_name": upload_plan.album_name,
+        "album_auto": (upload_plan.album_mode == "auto"),
+        "delete_after": False,
+        "on_event": _on_manager_event,
+    }
+    try:
+        sig = inspect.signature(mgr_factory)
+        params = sig.parameters
+        accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if accepts_var_kw or "stage" in params:
+            mgr_kwargs["stage"] = upload_plan.options.stage
+        if accepts_var_kw or "verify_remote" in params:
+            mgr_kwargs["verify_remote"] = (
+                upload_plan.delete_policy == DeletePolicy.DELETE_VERIFIED
+            )
+    except (TypeError, ValueError):
+        pass
+
+    manager = mgr_factory(**mgr_kwargs)
 
     if cancel_token is not None:
         cancel_token.on_cancel(manager.cancel)
