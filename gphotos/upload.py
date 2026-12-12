@@ -631,6 +631,7 @@ class UploadManager:
         staged_path = str(stage_dir / staged_name)
 
         fp.status = "staging"
+        fp.update_bytes(0, file_size)
         fp.message = "Staging locally..."
         self._emit("file_progress", fp)
 
@@ -649,11 +650,15 @@ class UploadManager:
                     dst.write(buf)
                     copied += len(buf)
                     now = time.monotonic()
-                    if file_size > 0 and now - last_emit >= 0.25:
+                    if file_size > 0 and now - last_emit >= 0.15:
                         pct = min(99, int(copied * 100 / file_size))
+                        fp.update_bytes(copied, file_size)
                         fp.message = f"Staging locally ({pct}%)..."
                         self._emit("file_progress", fp)
                         last_emit = now
+            fp.update_bytes(copied, file_size)
+            fp.message = "Staged locally (100%)"
+            self._emit("file_progress", fp)
         except Exception:
             self._release_staged_file(staged_path, file_size)
             if self._cancelled:
@@ -715,6 +720,7 @@ class UploadManager:
             read_path = staged_path or file_path
 
             # Stage 2: Check (fast-path cached skip or live remote SHA-1 check)
+            fp.update_bytes(0, orig_st.st_size)
             if not self._force:
                 media_key = cached_media_key
                 is_cached_skip = bool(cached_media_key)

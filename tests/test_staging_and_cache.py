@@ -94,10 +94,14 @@ def test_single_pass_staging_copies_hashes_uploads_and_cleans_up(tmp_path: Path,
     cache = MediaHashCache(cache_path=tmp_path / "data" / "media_cache.json")
     fake_api = _FakeUploadAPI()
     seen_statuses: list[str] = []
+    staging_bytes: list[int] = []
 
     def on_event(ev: str, data: object):
         if ev == "file_progress":
-            seen_statuses.append(getattr(data, "status", ""))
+            status = getattr(data, "status", "")
+            seen_statuses.append(status)
+            if status == "staging":
+                staging_bytes.append(getattr(data, "bytes_uploaded", 0))
 
     mgr = UploadManager(
         credential=_make_cred(),
@@ -121,6 +125,7 @@ def test_single_pass_staging_copies_hashes_uploads_and_cleans_up(tmp_path: Path,
     assert fake_api.upload_paths[0] != str(photo)
     assert str(stage_root) in fake_api.upload_paths[0]
     assert "staging" in seen_statuses
+    assert max(staging_bytes) == len(payload)
 
     # Commit used original basename and exact SHA-1 computed during copy.
     assert len(fake_api.commit_calls) == 1

@@ -238,7 +238,7 @@ struct TransferItem: Identifiable, Equatable {
         switch status {
         case .uploaded, .skipped:
             return 1.0
-        case .uploading, .resuming, .committing:
+        case .staging, .uploading, .resuming, .committing:
             guard totalBytes > 0 else { return 0 }
             return min(1.0, max(0.0, Double(bytesUploaded) / Double(totalBytes)))
         default:
@@ -357,7 +357,7 @@ final class AppState {
 
     var configShow: ConfigShowResponse?
     var statusResponse: StatusResponse?
-    var cliVersion: String = "0.6.0"
+    var cliVersion: String = "0.6.1"
     var resolvedCLIPath: String = ""
     var customCLIPath: String = ""
 
@@ -497,7 +497,12 @@ final class AppState {
     var remainingTransferBytes: Int64 {
         transferItems.reduce(into: Int64(0)) { partial, item in
             guard item.status.isActive else { return }
-            partial += max(0, item.totalBytes - min(item.bytesUploaded, item.totalBytes))
+            switch item.status {
+            case .uploading, .resuming, .committing:
+                partial += max(0, item.totalBytes - min(item.bytesUploaded, item.totalBytes))
+            default:
+                partial += max(0, item.totalBytes)
+            }
         }
     }
 

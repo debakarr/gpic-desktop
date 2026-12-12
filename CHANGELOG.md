@@ -4,6 +4,11 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.6.1] - 2026-12-12
+
+### Improved
+- **Live Staging Progress Bars (macOS & CLI):** Emits real copied-byte progress during `--stage` local copy + hash (resetting cleanly before upload), renders a cyan per-file staging progress bar (`Staging · X MB / Y MB`) in `GPic.app`'s Transfers view and Rich CLI without distorting overall upload speed or ETA.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

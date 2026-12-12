@@ -367,6 +367,8 @@ class RichUploadDisplay:
             status += f" \\[retry {fp.attempt}]"
         elif fp.status == "resuming" and fp.resumed_percentage > 0:
             status = f"[blue]Resuming from {fp.resumed_percentage:.1f}%[/blue]"
+        elif fp.status == "staging":
+            status = "[cyan]Staging[/cyan]"
 
         if task_id is None:
             task_id = self._files.add_task(

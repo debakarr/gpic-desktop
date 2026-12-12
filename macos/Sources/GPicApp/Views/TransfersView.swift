@@ -439,10 +439,18 @@ struct TransferRowView: View {
 
                 if item.status.isInFlight && item.totalBytes > 0 {
                     HStack(spacing: DesignSpacing.sm) {
-                        GPicLinearProgressBar(value: item.progressFraction, height: 5)
+                        GPicLinearProgressBar(
+                            value: item.progressFraction,
+                            tint: item.status == .staging ? .cyan : nil,
+                            height: 5
+                        )
                             .frame(maxWidth: 220)
 
-                        Text("\(ByteFormat.bytes(item.bytesUploaded)) / \(ByteFormat.bytes(item.totalBytes))")
+                        Text(
+                            item.status == .staging
+                                ? "Staging · \(ByteFormat.bytes(item.bytesUploaded)) / \(ByteFormat.bytes(item.totalBytes))"
+                                : "\(ByteFormat.bytes(item.bytesUploaded)) / \(ByteFormat.bytes(item.totalBytes))"
+                        )
                             .font(DesignFont.footnote)
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
