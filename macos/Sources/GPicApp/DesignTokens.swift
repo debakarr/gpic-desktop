@@ -17,6 +17,7 @@ enum DesignRadius {
     static let control: CGFloat = 6
     static let card: CGFloat = 10
     static let panel: CGFloat = 14
+    static let bento: CGFloat = 18
 }
 
 // MARK: - Adaptive Semantic Colors
@@ -46,6 +47,77 @@ enum DesignColors {
         startPoint: .leading,
         endPoint: .trailing
     )
+
+    // MARK: Mintday Pastel Bento Palette (Adaptive Light + Dark)
+
+    private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
+
+    private static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> NSColor {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+
+    // Sage-Mint Hero (#D7EBC0 -> #C7E5A4 light; #1B2A20 -> #15221A dark)
+    static let bentoMintStart = adaptive(light: srgb(0xD7EBC0), dark: srgb(0x1B2A20))
+    static let bentoMintEnd = adaptive(light: srgb(0xC7E5A4), dark: srgb(0x15221A))
+    static let bentoMintBorder = adaptive(light: srgb(0x8EBA66, alpha: 0.48), dark: srgb(0x4C7D5A, alpha: 0.42))
+    static let bentoMintInk = adaptive(light: srgb(0x14241E), dark: srgb(0xEAF5DE))
+    static let bentoMintSubtleInk = adaptive(light: srgb(0x2F4C3A), dark: srgb(0x9EC2A8))
+    static let bentoMintDivider = adaptive(light: srgb(0x14241E, alpha: 0.12), dark: srgb(0xEAF5DE, alpha: 0.14))
+    static let bentoMintChipFill = adaptive(light: srgb(0xFFFFFF, alpha: 0.66), dark: srgb(0xFFFFFF, alpha: 0.10))
+    static let bentoMintAccent = adaptive(light: srgb(0x1D6F4B), dark: srgb(0x88D99B))
+
+    static let bentoMintGradient = LinearGradient(
+        colors: [bentoMintStart, bentoMintEnd],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    // Sky-Blue Rhythm & Telemetry (#D6E8FC -> #E6F1FD light; #172434 -> #121D2B dark)
+    static let bentoSkyStart = adaptive(light: srgb(0xD6E8FC), dark: srgb(0x172434))
+    static let bentoSkyEnd = adaptive(light: srgb(0xE6F1FD), dark: srgb(0x121D2B))
+    static let bentoSkyBorder = adaptive(light: srgb(0x8BB8EE, alpha: 0.50), dark: srgb(0x3B5E8C, alpha: 0.45))
+    static let bentoCobalt = adaptive(light: srgb(0x3467C4), dark: srgb(0x6FA0E8))
+    static let bentoSkyInk = adaptive(light: srgb(0x132642), dark: srgb(0xE4EFFC))
+    static let bentoSkySubtleInk = adaptive(light: srgb(0x3D5B85), dark: srgb(0x98B5DB))
+    static let bentoSkyBarTrack = adaptive(light: srgb(0xFFFFFF, alpha: 0.52), dark: srgb(0xFFFFFF, alpha: 0.08))
+    static let bentoSkySelectedBar = adaptive(light: srgb(0xFFFFFF, alpha: 0.94), dark: srgb(0xE8F1FD, alpha: 0.95))
+
+    static let bentoSkyGradient = LinearGradient(
+        colors: [bentoSkyStart, bentoSkyEnd],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    // Warm-Peach Camera / External Drive (#F6DEC9 -> #FBECE0 light; #2C211A -> #221914 dark)
+    static let bentoPeachStart = adaptive(light: srgb(0xF6DEC9), dark: srgb(0x2C211A))
+    static let bentoPeachEnd = adaptive(light: srgb(0xFBECE0), dark: srgb(0x221914))
+    static let bentoPeachBorder = adaptive(light: srgb(0xDCA97F, alpha: 0.52), dark: srgb(0x73503A, alpha: 0.45))
+    static let bentoPeachInk = adaptive(light: srgb(0x3A2213), dark: srgb(0xF7E6D8))
+    static let bentoPeachSubtleInk = adaptive(light: srgb(0x744B31), dark: srgb(0xD0A98F))
+    static let bentoPeachAccent = adaptive(light: srgb(0xC26227), dark: srgb(0xF0A26B))
+    static let bentoPeachChipFill = adaptive(light: srgb(0xFFFFFF, alpha: 0.68), dark: srgb(0xFFFFFF, alpha: 0.10))
+
+    static let bentoPeachGradient = LinearGradient(
+        colors: [bentoPeachStart, bentoPeachEnd],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    // Deep Forest Charcoal Primary CTA Pill (#14241E light; #CBE8A8 dark)
+    static let bentoCtaFill = adaptive(light: srgb(0x14241E), dark: srgb(0xCBE8A8))
+    static let bentoCtaForeground = adaptive(light: srgb(0xFFFFFF), dark: srgb(0x12211B))
+    static let bentoCtaShadow = adaptive(light: srgb(0x14241E, alpha: 0.28), dark: srgb(0x000000, alpha: 0.40))
+
+    // Gold / Mint Coin Accents for Transfer Particles
+    static let bentoGold = adaptive(light: srgb(0xF2B22C), dark: srgb(0xF8C957))
+    static let bentoCoinMint = adaptive(light: srgb(0x2EA66B), dark: srgb(0x7FE3A6))
 }
 
 // MARK: - Typography Helpers
@@ -346,6 +418,14 @@ enum TimestampFormat {
         return date.formatted(date: .abbreviated, time: .shortened)
     }
 
+    static func parseISO8601Date(_ isoString: String?) -> Date? {
+        guard let raw = isoString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return parseISO8601(raw)
+    }
+
     private static func parseISO8601(_ raw: String) -> Date? {
         let withFractional = ISO8601DateFormatter()
         withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -358,5 +438,232 @@ enum TimestampFormat {
             return date
         }
         return nil
+    }
+}
+
+// MARK: - Bundled 2.5D Spot Art Loader
+
+@MainActor
+enum SpotArt {
+    private static var cache: [String: NSImage] = [:]
+
+    static func image(named name: String) -> NSImage? {
+        if let cached = cache[name] {
+            return cached
+        }
+
+        var candidateURLs: [URL] = []
+
+        // 1. Bundled inside GPic.app/Contents/Resources/
+        if let bundled = Bundle.main.url(forResource: name, withExtension: "png") {
+            candidateURLs.append(bundled)
+        }
+        if let resourceURL = Bundle.main.resourceURL {
+            candidateURLs.append(resourceURL.appendingPathComponent("\(name).png"))
+        }
+
+        // 2. Fallback relative to source tree for `swift run` / `ScreenshotExporter`
+        let sourceDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // GPicApp
+            .deletingLastPathComponent() // Sources
+            .deletingLastPathComponent() // macos
+        candidateURLs.append(sourceDir.appendingPathComponent("Resources/\(name).png"))
+
+        // 3. Fallback relative to current working directory
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        candidateURLs.append(cwd.appendingPathComponent("macos/Resources/\(name).png"))
+        candidateURLs.append(cwd.appendingPathComponent("Resources/\(name).png"))
+
+        for url in candidateURLs {
+            if FileManager.default.fileExists(atPath: url.path),
+               let img = NSImage(contentsOf: url) {
+                cache[name] = img
+                return img
+            }
+        }
+        return nil
+    }
+}
+
+struct SpotArtView: View {
+    let name: String
+    var size: CGFloat = 56
+    var fallbackSymbol: String = "photo.stack.fill"
+    var fallbackTint: Color = DesignColors.bentoMintAccent
+
+    var body: some View {
+        if let nsImage = SpotArt.image(named: name) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: fallbackSymbol)
+                .font(.system(size: size * 0.5, weight: .semibold))
+                .foregroundStyle(fallbackTint)
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - Mintday 10-Segment Spring Pill Meter
+
+struct SegmentedPillMeter: View {
+    let progress: Double
+    var segments: Int = 10
+    var activeColor: Color = DesignColors.bentoMintAccent
+    var inactiveColor: Color = DesignColors.bentoMintDivider
+    var height: CGFloat = 20
+    var spacing: CGFloat = 4
+
+    private var clamped: Double {
+        min(1.0, max(0.0, progress.isFinite ? progress : 0.0))
+    }
+
+    var body: some View {
+        let count = max(1, segments)
+        HStack(spacing: spacing) {
+            ForEach(0..<count, id: \.self) { index in
+                let segmentStart = Double(index) / Double(count)
+                let segmentWidth = 1.0 / Double(count)
+                let fillFraction = min(1.0, max(0.0, (clamped - segmentStart) / segmentWidth))
+                let isFilled = fillFraction > 0.01
+
+                GeometryReader { geo in
+                    ZStack(alignment: .bottom) {
+                        Capsule(style: .continuous)
+                            .fill(inactiveColor)
+
+                        Capsule(style: .continuous)
+                            .fill(activeColor)
+                            .frame(height: max(isFilled ? 4 : 0, geo.size.height * fillFraction))
+                            .opacity(isFilled ? 1.0 : 0.0)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scaleEffect(y: fillFraction >= 0.99 ? 1.0 : (isFilled ? 0.96 : 0.88), anchor: .bottom)
+                    .animation(
+                        .spring(response: 0.36, dampingFraction: 0.76)
+                            .delay(Double(index) * 0.015),
+                        value: fillFraction
+                    )
+                }
+            }
+        }
+        .frame(height: height)
+        .accessibilityValue("\(Int((clamped * 100.0).rounded())) percent")
+    }
+}
+
+// MARK: - Flying Transfer Particles (Source -> Cloud Vault Arc)
+
+struct FlyingTransferParticles: View {
+    let isActive: Bool
+    var staticPhase: Double? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !isActive {
+            EmptyView()
+        } else if let staticPhase {
+            particleCanvas(time: staticPhase)
+        } else if reduceMotion {
+            particleCanvas(time: 0.45)
+        } else {
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate
+                particleCanvas(time: t)
+            }
+        }
+    }
+
+    private func particleCanvas(time: Double) -> some View {
+        Canvas { context, size in
+            guard size.width > 40, size.height > 20 else { return }
+
+            let startX = size.width * 0.16
+            let endX = size.width * 0.88
+            let baseY = size.height * 0.62
+
+            // Draw subtle dashed arc guide
+            var guide = Path()
+            guide.move(to: CGPoint(x: startX, y: baseY))
+            guide.addQuadCurve(
+                to: CGPoint(x: endX, y: size.height * 0.42),
+                control: CGPoint(x: (startX + endX) * 0.52, y: size.height * 0.08)
+            )
+            context.stroke(
+                guide,
+                with: .color(DesignColors.bentoMintAccent.opacity(0.16)),
+                style: StrokeStyle(lineWidth: 1.25, lineCap: .round, dash: [3, 5])
+            )
+
+            // 7 staggered gold & mint photo coins arcing to the vault
+            let particleCount = 7
+            for idx in 0..<particleCount {
+                let speed = 0.34 + Double(idx % 3) * 0.045
+                let offset = Double(idx) / Double(particleCount)
+                let rawPhase = (time * speed + offset).truncatingRemainder(dividingBy: 1.0)
+                let p = rawPhase < 0 ? rawPhase + 1.0 : rawPhase
+
+                // Ease-in-out curve along quadratic Bezier
+                let eased = p * p * (3.0 - 2.0 * p)
+                let oneMinus = 1.0 - eased
+
+                let arcLift = size.height * (0.06 + Double(idx % 3) * 0.09)
+                let p0 = CGPoint(x: startX, y: baseY + CGFloat(idx % 2 == 0 ? 4 : -4))
+                let p1 = CGPoint(x: (startX + endX) * 0.52, y: arcLift)
+                let p2 = CGPoint(x: endX, y: size.height * 0.42)
+
+                let x = oneMinus * oneMinus * p0.x
+                    + 2 * oneMinus * eased * p1.x
+                    + eased * eased * p2.x
+                let y = oneMinus * oneMinus * p0.y
+                    + 2 * oneMinus * eased * p1.y
+                    + eased * eased * p2.y
+
+                // Smooth fade in & fade out as coin lands in vault
+                let alpha = sin(p * .pi)
+                let radius: CGFloat = idx.isMultiple(of: 2) ? 4.2 : 3.4
+                let coinColor = idx.isMultiple(of: 2) ? DesignColors.bentoGold : DesignColors.bentoCoinMint
+
+                let coinRect = CGRect(
+                    x: x - radius,
+                    y: y - radius,
+                    width: radius * 2,
+                    height: radius * 2
+                )
+
+                // Soft glow halo
+                let haloRect = coinRect.insetBy(dx: -2.5, dy: -2.5)
+                context.fill(
+                    Path(ellipseIn: haloRect),
+                    with: .color(coinColor.opacity(alpha * 0.25))
+                )
+
+                // Solid coin body
+                context.fill(
+                    Path(ellipseIn: coinRect),
+                    with: .color(coinColor.opacity(alpha * 0.92))
+                )
+
+                // Crisp specular highlight
+                let specRect = CGRect(
+                    x: x - radius * 0.45,
+                    y: y - radius * 0.45,
+                    width: radius * 0.7,
+                    height: radius * 0.7
+                )
+                context.fill(
+                    Path(ellipseIn: specRect),
+                    with: .color(Color.white.opacity(alpha * 0.65))
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

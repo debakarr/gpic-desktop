@@ -87,6 +87,15 @@ generate_icns() {
 
 generate_icns "$ICON_PNG" "$ICON_ICNS"
 
+# Copy bundled spot art PNGs (e.g., spot_vault.png, spot_camera.png)
+if [[ -d "$MACOS_DIR/Resources" ]]; then
+  shopt -s nullglob
+  for png in "$MACOS_DIR/Resources"/*.png; do
+    cp "$png" "$RESOURCES_DIR/"
+  done
+  shopt -u nullglob
+fi
+
 cat > "$CONTENTS_DIR/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -90,70 +90,214 @@ struct PlanInspectorView: View {
         .background(DesignColors.windowBackground.opacity(0.45))
     }
 
-    // MARK: - Preflight Summary
+    // MARK: - Preflight Summary (Mintday Sage-Mint Hero + Warm-Peach External Volume Bento)
 
     private var preflightSummarySection: some View {
         VStack(alignment: .leading, spacing: DesignSpacing.sm) {
-            HStack {
-                Text("Upload Plan")
-                    .font(DesignFont.headline)
-                Spacer()
-                if appState.isScanningPlan {
-                    ProgressView()
-                        .controlSize(.small)
-                } else if appState.dryRunPlan != nil {
-                    StatusBadge(label: "Dry-Run Ready", tone: .success, icon: "checkmark.circle.fill")
+            // Sage-Mint Hero Bento Card
+            VStack(alignment: .leading, spacing: DesignSpacing.md) {
+                HStack(alignment: .top, spacing: DesignSpacing.sm) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("UPLOAD PLAN")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(DesignColors.bentoMintSubtleInk)
+
+                        Text(ByteFormat.bytes(appState.queuedTotalBytes))
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(DesignColors.bentoMintInk)
+                            .contentTransition(.numericText())
+                            .animation(.spring(response: 0.35, dampingFraction: 0.82), value: appState.queuedTotalBytes)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        if appState.isScanningPlan {
+                            HStack(spacing: 5) {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                Text("Scanning…")
+                                    .font(DesignFont.caption)
+                                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                            }
+                            .padding(.top, 2)
+                        } else if appState.dryRunPlan != nil {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                Text("Dry-Run Ready")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(DesignColors.bentoMintAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(DesignColors.bentoMintChipFill, in: Capsule())
+                            .padding(.top, 2)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    SpotArtView(
+                        name: "spot_vault",
+                        size: 62,
+                        fallbackSymbol: "photo.stack.fill",
+                        fallbackTint: DesignColors.bentoMintAccent
+                    )
+                }
+
+                Rectangle()
+                    .fill(DesignColors.bentoMintDivider)
+                    .frame(height: 1)
+
+                HStack(alignment: .top, spacing: DesignSpacing.sm) {
+                    planMetricColumn(
+                        title: "Files",
+                        value: "\(appState.queuedFileCount)"
+                    )
+                    .frame(minWidth: 38, maxWidth: 52, alignment: .leading)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: appState.queuedFileCount)
+
+                    Rectangle()
+                        .fill(DesignColors.bentoMintDivider)
+                        .frame(width: 1, height: 30)
+
+                    planMetricColumn(
+                        title: "Total Size",
+                        value: ByteFormat.bytes(appState.queuedTotalBytes)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .layoutPriority(1)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: appState.queuedTotalBytes)
+
+                    Rectangle()
+                        .fill(DesignColors.bentoMintDivider)
+                        .frame(width: 1, height: 30)
+
+                    planMetricColumn(
+                        title: "Threads",
+                        value: resolvedThreadsSummary
+                    )
+                    .frame(minWidth: 62, alignment: .leading)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.82), value: resolvedThreadsSummary)
                 }
             }
-
-            HStack(alignment: .top, spacing: DesignSpacing.sm) {
-                planMetricColumn(
-                    title: "Files",
-                    value: "\(appState.queuedFileCount)"
-                )
-                .frame(minWidth: 38, maxWidth: 50, alignment: .leading)
-
-                Divider()
-                    .frame(height: 32)
-
-                planMetricColumn(
-                    title: "Total Size",
-                    value: ByteFormat.bytes(appState.queuedTotalBytes)
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
-
-                Divider()
-                    .frame(height: 32)
-
-                planMetricColumn(
-                    title: "Threads",
-                    value: resolvedThreadsSummary
-                )
-                .frame(minWidth: 64, alignment: .leading)
-            }
+            .padding(DesignSpacing.lg)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .gpicCard(radius: DesignRadius.card, prominent: false, padding: DesignSpacing.md)
+            .background(
+                RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                    .fill(DesignColors.bentoMintGradient)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                    .strokeBorder(DesignColors.bentoMintBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 8, y: 3)
+
+            // Warm-Peach External Drive Callout Bento Card
+            if appState.hasExternalVolumeQueued {
+                externalVolumeBentoCard
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
             if !appState.proxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 summaryMetaRow(label: "Proxy", value: appState.redactedProxyDisplay)
                     .padding(.top, 2)
             }
         }
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: appState.hasExternalVolumeQueued)
+    }
+
+    private var externalVolumeBentoCard: some View {
+        HStack(alignment: .center, spacing: DesignSpacing.sm) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("EXTERNAL DRIVE")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.75)
+                    .foregroundStyle(DesignColors.bentoPeachSubtleInk)
+
+                Text("Camera / SD Detected")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(DesignColors.bentoPeachInk)
+                    .lineLimit(1)
+
+                Text("Local staging copies & hashes once to avoid double USB reads.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DesignColors.bentoPeachSubtleInk)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if appState.stageLocally {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Local Staging On")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(DesignColors.bentoPeachAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(DesignColors.bentoPeachChipFill, in: Capsule())
+                    .padding(.top, 2)
+                } else {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) {
+                            appState.stageLocally = true
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text("Enable Local Staging")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(DesignColors.bentoPeachInk)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(DesignColors.bentoPeachChipFill, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(DesignColors.bentoPeachBorder, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            SpotArtView(
+                name: "spot_camera",
+                size: 54,
+                fallbackSymbol: "camera.fill",
+                fallbackTint: DesignColors.bentoPeachAccent
+            )
+        }
+        .padding(DesignSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                .fill(DesignColors.bentoPeachGradient)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                .strokeBorder(DesignColors.bentoPeachBorder, lineWidth: 1)
+        )
     }
 
     private func planMetricColumn(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(DesignFont.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignColors.bentoMintSubtleInk)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(.primary)
+                .foregroundStyle(DesignColors.bentoMintInk)
+                .contentTransition(.numericText())
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title): \(value)")
@@ -467,13 +611,18 @@ struct PlanInspectorView: View {
                     Text(primaryButtonTitle)
                         .font(DesignFont.callout.weight(.semibold))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(
+                    appState.deletePolicy == .deleteVerified
+                        ? Color.white
+                        : DesignColors.bentoCtaForeground
+                )
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, DesignSpacing.md)
-                .padding(.vertical, 9.5)
+                .padding(.vertical, 10)
                 .background {
                     if appState.deletePolicy == .deleteVerified {
                         Capsule()
@@ -486,22 +635,24 @@ struct PlanInspectorView: View {
                             )
                     } else {
                         Capsule()
-                            .fill(DesignColors.brandProgressGradient)
+                            .fill(DesignColors.bentoCtaFill)
                     }
                 }
                 .overlay(
                     Capsule()
                         .strokeBorder(
-                            Color.white.opacity(isCtaHovered && appState.canStartUpload ? 0.30 : 0.14),
+                            Color.white.opacity(isCtaHovered && appState.canStartUpload ? 0.28 : 0.12),
                             lineWidth: 1
                         )
                 )
                 .shadow(
-                    color: (appState.deletePolicy == .deleteVerified ? Color.red : DesignColors.brandSapphire)
-                        .opacity(appState.canStartUpload ? (isCtaHovered ? 0.32 : 0.20) : 0),
-                    radius: isCtaHovered ? 8 : 5,
+                    color: (appState.deletePolicy == .deleteVerified ? Color.red.opacity(0.32) : DesignColors.bentoCtaShadow)
+                        .opacity(appState.canStartUpload ? (isCtaHovered ? 1.0 : 0.72) : 0),
+                    radius: isCtaHovered ? 9 : 5,
                     y: 2
                 )
+                .scaleEffect(isCtaHovered && appState.canStartUpload ? 1.012 : 1.0)
+                .animation(.spring(response: 0.28, dampingFraction: 0.78), value: isCtaHovered)
                 .opacity(appState.canStartUpload ? 1.0 : 0.45)
             }
             .buttonStyle(.plain)

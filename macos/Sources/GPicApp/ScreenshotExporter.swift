@@ -88,6 +88,26 @@ enum ScreenshotExporter {
             colorScheme: .light,
             to: outputDirectory.appendingPathComponent("mac-accounts-doctor.png")
         )
+
+        // 4. mac-history.png — Light mode, 1280×760 logical (2560×1520 @2x)
+        let historyState = makeHistoryDemoState()
+        let historyView = ScreenshotWindowShell(
+            appState: historyState,
+            selectedSection: .history,
+            showInspector: false,
+            searchPlaceholder: "Filter history by account or folder",
+            colorScheme: .light
+        ) {
+            SnapshotHistoryPane()
+                .environment(historyState)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        try render(
+            view: historyView,
+            size: CGSize(width: 1280, height: 760),
+            colorScheme: .light,
+            to: outputDirectory.appendingPathComponent("mac-history.png")
+        )
     }
 
     private static func render<V: View>(
@@ -227,11 +247,11 @@ enum ScreenshotExporter {
                 TransferItem(
                     path: "\(base)/DJI_20260412_091145.MP4",
                     fileName: "DJI_20260412_091145.MP4",
-                    status: .resuming,
+                    status: .staging,
                     bytesUploaded: 64_180_224,
                     totalBytes: 142_600_000,
                     attempt: 1,
-                    message: "Resumed from 45% offset",
+                    message: "Staging locally while hashing",
                     mediaKey: nil,
                     deleted: false,
                     reason: nil,
@@ -365,6 +385,18 @@ enum ScreenshotExporter {
         return state
     }
 
+    private static func makeHistoryDemoState() -> AppState {
+        let state = AppState(isPreviewMode: true)
+        state.selectedSection = .history
+        state.accounts = demoAccounts()
+        state.activeAccountEmail = "alex@example.com"
+        state.selectedAccount = "alex@example.com"
+        state.doctorResponse = demoDoctorResponse()
+        state.historyEntries = demoHistoryEntries()
+        state.selectedHistoryEntryID = state.historyEntries.first?.id
+        return state
+    }
+
     private static func demoAccounts() -> [CredentialSummary] {
         [
             CredentialSummary(
@@ -424,7 +456,7 @@ enum ScreenshotExporter {
     private static func demoHistoryEntries() -> [HistoryEntry] {
         [
             HistoryEntry(
-                timestamp: "2026-04-14T18:20:00Z",
+                timestamp: "2026-04-16T18:20:00Z",
                 accountEmail: "alex@example.com",
                 totalFiles: 64,
                 uploaded: 58,
@@ -438,7 +470,35 @@ enum ScreenshotExporter {
                 roots: ["/Volumes/DJI_Action4/DCIM/100_BIGSUR"]
             ),
             HistoryEntry(
-                timestamp: "2026-04-11T15:05:00Z",
+                timestamp: "2026-04-15T19:40:00Z",
+                accountEmail: "alex@example.com",
+                totalFiles: 92,
+                uploaded: 88,
+                skipped: 4,
+                failed: 0,
+                cancelled: 0,
+                deleted: 0,
+                totalBytes: 3_620_000_000,
+                elapsedSeconds: 132.5,
+                status: "completed",
+                roots: ["/Volumes/DJI_Action4/DCIM/101_YOSEMITE"]
+            ),
+            HistoryEntry(
+                timestamp: "2026-04-14T11:15:00Z",
+                accountEmail: "alex@example.com",
+                totalFiles: 28,
+                uploaded: 26,
+                skipped: 2,
+                failed: 0,
+                cancelled: 0,
+                deleted: 0,
+                totalBytes: 940_000_000,
+                elapsedSeconds: 38.0,
+                status: "completed",
+                roots: ["/Volumes/SD_CARD/DCIM/103_SUNSET"]
+            ),
+            HistoryEntry(
+                timestamp: "2026-04-13T15:05:00Z",
                 accountEmail: "backup@example.com",
                 totalFiles: 120,
                 uploaded: 118,
@@ -450,6 +510,35 @@ enum ScreenshotExporter {
                 elapsedSeconds: 158.0,
                 status: "completed",
                 roots: ["/Volumes/SD_CARD/DCIM/102_COAST"]
+            ),
+            HistoryEntry(
+                timestamp: "2026-04-11T09:50:00Z",
+                accountEmail: "alex@example.com",
+                totalFiles: 45,
+                uploaded: 41,
+                skipped: 4,
+                failed: 0,
+                cancelled: 0,
+                deleted: 0,
+                totalBytes: 1_780_000_000,
+                elapsedSeconds: 67.4,
+                status: "completed",
+                roots: ["/Volumes/DJI_Action4/DCIM/099_TRAIL"]
+            ),
+            HistoryEntry(
+                timestamp: "2026-04-10T17:12:00Z",
+                accountEmail: "alex@example.com",
+                totalFiles: 74,
+                uploaded: 70,
+                skipped: 3,
+                failed: 1,
+                cancelled: 0,
+                deleted: 0,
+                totalBytes: 2_890_000_000,
+                elapsedSeconds: 112.1,
+                status: "completed_with_errors",
+                roots: ["/Volumes/SD_CARD/DCIM/098_NIGHT"],
+                failedPaths: ["/Volumes/SD_CARD/DCIM/098_NIGHT/DJI_0042.MP4"]
             ),
         ]
     }
@@ -731,35 +820,104 @@ private struct SnapshotPlanInspectorPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                // Upload Plan Header & 3-Column Metric Card
+            VStack(alignment: .leading, spacing: 10) {
+                // Mintday Sage-Mint Hero Bento Card
                 VStack(alignment: .leading, spacing: DesignSpacing.sm) {
-                    HStack {
-                        Text("Upload Plan")
-                            .font(DesignFont.headline)
-                        Spacer()
-                        StatusBadge(label: "Dry-Run Ready", tone: .success, icon: "checkmark.circle.fill")
+                    HStack(alignment: .top, spacing: DesignSpacing.sm) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("UPLOAD PLAN")
+                                .font(.system(size: 10, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(DesignColors.bentoMintSubtleInk)
+
+                            Text(ByteFormat.bytes(appState.queuedTotalBytes))
+                                .font(.system(size: 22, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(DesignColors.bentoMintInk)
+                                .lineLimit(1)
+
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("Dry-Run Ready")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            .foregroundStyle(DesignColors.bentoMintAccent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(DesignColors.bentoMintChipFill, in: Capsule())
+                        }
+
+                        Spacer(minLength: 4)
+
+                        SpotArtView(name: "spot_vault", size: 54)
                     }
+
+                    Rectangle()
+                        .fill(DesignColors.bentoMintDivider)
+                        .frame(height: 1)
 
                     HStack(alignment: .top, spacing: DesignSpacing.sm) {
                         snapshotMetricColumn(title: "Files", value: "\(appState.queuedFileCount)")
-                            .frame(minWidth: 38, maxWidth: 50, alignment: .leading)
+                            .frame(minWidth: 36, maxWidth: 48, alignment: .leading)
 
-                        Divider()
-                            .frame(height: 32)
+                        Rectangle()
+                            .fill(DesignColors.bentoMintDivider)
+                            .frame(width: 1, height: 28)
 
                         snapshotMetricColumn(title: "Total Size", value: ByteFormat.bytes(appState.queuedTotalBytes))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .layoutPriority(1)
 
-                        Divider()
-                            .frame(height: 32)
+                        Rectangle()
+                            .fill(DesignColors.bentoMintDivider)
+                            .frame(width: 1, height: 28)
 
                         snapshotMetricColumn(title: "Threads", value: "Auto (\(appState.dryRunPlan?.threads ?? 6))")
-                            .frame(minWidth: 64, alignment: .leading)
+                            .frame(minWidth: 60, alignment: .leading)
                     }
+                }
+                .padding(DesignSpacing.md)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                        .fill(DesignColors.bentoMintGradient)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                        .strokeBorder(DesignColors.bentoMintBorder, lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+
+                // Mintday Warm-Peach External Drive Bento Callout
+                if appState.hasExternalVolumeQueued {
+                    HStack(alignment: .center, spacing: DesignSpacing.sm) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("EXTERNAL DRIVE")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .tracking(0.75)
+                                .foregroundStyle(DesignColors.bentoPeachSubtleInk)
+                            Text("Camera / SD Detected")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(DesignColors.bentoPeachInk)
+                            Text("Stage locally to copy & hash once.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(DesignColors.bentoPeachSubtleInk)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 4)
+                        SpotArtView(name: "spot_camera", size: 46)
+                    }
+                    .padding(DesignSpacing.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .gpicCard(radius: DesignRadius.card, prominent: false, padding: DesignSpacing.md)
+                    .background(
+                        RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                            .fill(DesignColors.bentoPeachGradient)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                            .strokeBorder(DesignColors.bentoPeachBorder, lineWidth: 1)
+                    )
                 }
 
                 Divider()
@@ -874,7 +1032,7 @@ private struct SnapshotPlanInspectorPane: View {
             }
             .padding(DesignSpacing.lg)
 
-            // Sticky Frosted Bottom CTA Footer
+            // Sticky Frosted Bottom CTA Footer (Mintday Deep Forest Charcoal Pill)
             VStack(spacing: 0) {
                 Divider()
                 HStack(spacing: 6) {
@@ -885,12 +1043,12 @@ private struct SnapshotPlanInspectorPane: View {
                         .monospacedDigit()
                         .lineLimit(1)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(DesignColors.bentoCtaForeground)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 9.5)
-                .background(DesignColors.brandProgressGradient, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-                .shadow(color: DesignColors.brandSapphire.opacity(0.24), radius: 6, y: 2)
+                .padding(.vertical, 10)
+                .background(DesignColors.bentoCtaFill, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: DesignColors.bentoCtaShadow.opacity(0.75), radius: 6, y: 2)
                 .padding(.horizontal, DesignSpacing.lg)
                 .padding(.vertical, DesignSpacing.md)
             }
@@ -900,17 +1058,17 @@ private struct SnapshotPlanInspectorPane: View {
     }
 
     private func snapshotMetricColumn(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(DesignFont.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(DesignColors.bentoMintSubtleInk)
                 .lineLimit(1)
             Text(value)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 13.5, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(.primary)
+                .foregroundStyle(DesignColors.bentoMintInk)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.78)
         }
     }
 }
@@ -922,65 +1080,95 @@ private struct SnapshotTransfersPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Telemetry Hero Card
-            VStack(alignment: .leading, spacing: DesignSpacing.md) {
-                HStack(alignment: .center, spacing: DesignSpacing.sm) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: DesignSpacing.sm) {
-                            Text("Uploading to Google Photos")
-                                .font(DesignFont.title3)
-                            StatusBadge(
-                                label: appState.runPhaseLabel,
-                                tone: .info,
-                                icon: "arrow.up.circle.fill"
+            // Mintday Sage-Mint / Forest Telemetry Hero Bento Card
+            ZStack {
+                FlyingTransferParticles(isActive: true, staticPhase: 0.42)
+                    .padding(.horizontal, DesignSpacing.lg)
+                    .padding(.vertical, DesignSpacing.xs)
+
+                VStack(alignment: .leading, spacing: DesignSpacing.md) {
+                    HStack(alignment: .center, spacing: DesignSpacing.md) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: DesignSpacing.sm) {
+                                Text("Uploading to Google Photos")
+                                    .font(DesignFont.title3)
+                                    .foregroundStyle(DesignColors.bentoMintInk)
+                                StatusBadge(
+                                    label: appState.runPhaseLabel,
+                                    tone: .info,
+                                    icon: "arrow.up.circle.fill"
+                                )
+                            }
+                            Text("Account: \(appState.runAccount ?? "alex@example.com")")
+                                .font(DesignFont.footnote)
+                                .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                        }
+
+                        Spacer()
+
+                        SnapshotButtonPill(title: "Cancel", icon: "stop.circle.fill", destructive: true)
+
+                        SpotArtView(name: "spot_vault", size: 56)
+                    }
+
+                    VStack(alignment: .leading, spacing: DesignSpacing.md) {
+                        HStack(alignment: .center, spacing: DesignSpacing.md) {
+                            SegmentedPillMeter(
+                                progress: appState.overallProgressFraction,
+                                segments: 10,
+                                activeColor: DesignColors.bentoMintAccent,
+                                inactiveColor: DesignColors.bentoMintDivider,
+                                height: 22,
+                                spacing: 5
+                            )
+                            Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(DesignColors.bentoMintInk)
+                                .frame(width: 66, alignment: .trailing)
+                        }
+
+                        Rectangle()
+                            .fill(DesignColors.bentoMintDivider)
+                            .frame(height: 1)
+
+                        HStack(spacing: DesignSpacing.lg) {
+                            snapshotBentoMetric(
+                                title: "Speed",
+                                value: ByteFormat.speed(appState.currentSpeedBytesPerSecond),
+                                icon: "speedometer",
+                                tint: DesignColors.bentoMintAccent
+                            )
+                            snapshotBentoMetric(
+                                title: "ETA",
+                                value: ByteFormat.eta(appState.estimatedEtaSeconds),
+                                icon: "hourglass"
+                            )
+                            snapshotBentoMetric(
+                                title: "Elapsed",
+                                value: ByteFormat.duration(appState.elapsedSeconds),
+                                icon: "timer"
+                            )
+                            snapshotBentoMetric(
+                                title: "Progress",
+                                value: "\(appState.completedFilesCount) / \(appState.totalRunFiles)",
+                                subtitle: "\(ByteFormat.bytes(appState.completedAndActiveBytes)) / \(ByteFormat.bytes(appState.totalRunBytes))",
+                                icon: "arrow.up.doc"
                             )
                         }
-                        Text("Account: \(appState.runAccount ?? "alex@example.com")")
-                            .font(DesignFont.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    SnapshotButtonPill(title: "Cancel", icon: "stop.circle.fill", destructive: true)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: DesignSpacing.md) {
-                        GPicLinearProgressBar(value: appState.overallProgressFraction, height: 7)
-                        Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
-                            .font(DesignFont.headline)
-                            .monospacedDigit()
-                            .frame(width: 54, alignment: .trailing)
-                    }
-
-                    HStack(spacing: DesignSpacing.lg) {
-                        MetricTile(
-                            title: "Speed",
-                            value: ByteFormat.speed(appState.currentSpeedBytesPerSecond),
-                            icon: "speedometer",
-                            tint: .accentColor
-                        )
-                        MetricTile(
-                            title: "ETA",
-                            value: ByteFormat.eta(appState.estimatedEtaSeconds),
-                            icon: "hourglass"
-                        )
-                        MetricTile(
-                            title: "Elapsed",
-                            value: ByteFormat.duration(appState.elapsedSeconds),
-                            icon: "timer"
-                        )
-                        MetricTile(
-                            title: "Progress",
-                            value: "\(appState.completedFilesCount) / \(appState.totalRunFiles)",
-                            subtitle: "\(ByteFormat.bytes(appState.completedAndActiveBytes)) / \(ByteFormat.bytes(appState.totalRunBytes))",
-                            icon: "arrow.up.doc"
-                        )
                     }
                 }
+                .padding(DesignSpacing.lg)
             }
-            .gpicCard(radius: DesignRadius.card, prominent: true, padding: DesignSpacing.lg)
+            .background(
+                RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                    .fill(DesignColors.bentoMintGradient)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                    .strokeBorder(DesignColors.bentoMintBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 8, y: 3)
             .padding(DesignSpacing.lg)
             .background(DesignColors.windowBackground.opacity(0.65))
 
@@ -1086,6 +1274,201 @@ private struct SnapshotTransfersPane: View {
                 .padding(.horizontal, DesignSpacing.lg)
                 .padding(.vertical, DesignSpacing.md)
                 .background(DesignColors.windowBackground.opacity(0.7))
+            }
+        }
+        .background(DesignColors.contentCanvas)
+    }
+
+    private func snapshotBentoMetric(
+        title: String,
+        value: String,
+        subtitle: String? = nil,
+        icon: String,
+        tint: Color = DesignColors.bentoMintInk
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: DesignSpacing.xs) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                Text(title)
+                    .font(DesignFont.subheadline)
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.system(.title3, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(DesignFont.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Snapshot 4: History & Mintday Sky-Blue Backup Rhythm
+
+private struct SnapshotHistoryPane: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        let days = BackupRhythmBuilder.buildLast7Days(from: appState.historyEntries)
+        // Highlight the penultimate active day (e.g. 15 Apr) to showcase the Mintday cobalt day halo
+        let selectedDay = days.dropLast().last?.date ?? days.last?.date
+        let selectedEntry = appState.historyEntries.dropFirst().first ?? appState.historyEntries.first
+
+        VStack(spacing: 0) {
+            BackupRhythmBentoCard(
+                days: days,
+                selectedDay: selectedDay,
+                onSelectDay: { _ in },
+                onClearSelection: {}
+            )
+            .padding(.horizontal, DesignSpacing.lg)
+            .padding(.vertical, DesignSpacing.md)
+            .background(DesignColors.windowBackground.opacity(0.55))
+
+            Divider()
+
+            HStack(spacing: 0) {
+                // Left Run List
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Recent Runs")
+                            .font(DesignFont.headline)
+                        Spacer()
+                        Text("\(appState.historyEntries.count)")
+                            .font(DesignFont.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, DesignSpacing.lg)
+                    .padding(.vertical, DesignSpacing.md)
+                    .background(DesignColors.windowBackground.opacity(0.6))
+
+                    Divider()
+
+                    VStack(spacing: 0) {
+                        ForEach(appState.historyEntries.prefix(5)) { entry in
+                            let isSelected = entry.id == selectedEntry?.id
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(TimestampFormat.humanDateTime(entry.timestamp))
+                                        .font(DesignFont.headline)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    StatusBadge(
+                                        label: entry.failed > 0 ? "With Errors" : "Completed",
+                                        tone: entry.failed > 0 ? .warning : .success
+                                    )
+                                }
+                                Text(entry.accountEmail)
+                                    .font(DesignFont.footnote)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                HStack(spacing: DesignSpacing.sm) {
+                                    Label("\(entry.uploaded)", systemImage: "checkmark.circle")
+                                        .foregroundStyle(.green)
+                                    Label("\(entry.skipped)", systemImage: "arrow.triangle.2.circlepath")
+                                        .foregroundStyle(.orange)
+                                    Spacer()
+                                    Text(ByteFormat.bytes(entry.totalBytes))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .font(DesignFont.caption)
+                                .monospacedDigit()
+                            }
+                            .padding(.horizontal, DesignSpacing.lg)
+                            .padding(.vertical, DesignSpacing.md)
+                            .background(isSelected ? Color.accentColor.opacity(0.11) : Color.clear)
+                            Divider()
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 310)
+
+                Divider()
+
+                // Right Run Detail
+                if let entry = selectedEntry {
+                    VStack(alignment: .leading, spacing: DesignSpacing.lg) {
+                        HStack(alignment: .top, spacing: DesignSpacing.md) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: DesignSpacing.sm) {
+                                    Text(TimestampFormat.humanDateTime(entry.timestamp))
+                                        .font(DesignFont.title3)
+                                    StatusBadge(label: "Completed", tone: .success, icon: "checkmark.circle.fill")
+                                }
+                                Text("Account: \(entry.accountEmail)")
+                                    .font(DesignFont.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), spacing: DesignSpacing.md),
+                                GridItem(.flexible(), spacing: DesignSpacing.md),
+                                GridItem(.flexible(), spacing: DesignSpacing.md),
+                            ],
+                            spacing: DesignSpacing.md
+                        ) {
+                            MetricTile(title: "Uploaded", value: "\(entry.uploaded)", icon: "checkmark.circle", tint: .green)
+                            MetricTile(title: "Skipped", value: "\(entry.skipped)", icon: "arrow.triangle.2.circlepath", tint: .orange)
+                            MetricTile(title: "Failed", value: "\(entry.failed)", icon: "xmark.octagon", tint: .secondary)
+                            MetricTile(title: "Cancelled", value: "\(entry.cancelled)", icon: "slash.circle", tint: .secondary)
+                            MetricTile(title: "Deleted", value: "\(entry.deleted)", icon: "trash", tint: .secondary)
+                            MetricTile(
+                                title: "Volume & Time",
+                                value: ByteFormat.bytes(entry.totalBytes),
+                                subtitle: ByteFormat.duration(entry.elapsedSeconds),
+                                icon: "internaldrive"
+                            )
+                        }
+                        .gpicCard(radius: DesignRadius.card, prominent: true, padding: DesignSpacing.lg)
+
+                        VStack(alignment: .leading, spacing: DesignSpacing.sm) {
+                            Text("Source Roots")
+                                .font(DesignFont.headline)
+
+                            VStack(spacing: 0) {
+                                ForEach(entry.roots, id: \.self) { root in
+                                    HStack(spacing: DesignSpacing.sm) {
+                                        Image(systemName: "folder")
+                                            .foregroundStyle(.secondary)
+                                        Text(root)
+                                            .font(DesignFont.monoDetail)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer()
+                                        SnapshotButtonPill(title: "Reveal in Finder", compact: true)
+                                    }
+                                    .padding(.horizontal, DesignSpacing.md)
+                                    .padding(.vertical, DesignSpacing.sm)
+                                }
+                            }
+                            .background(DesignColors.controlFill.opacity(0.6), in: RoundedRectangle(cornerRadius: DesignRadius.card))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DesignRadius.card)
+                                    .strokeBorder(DesignColors.hairline, lineWidth: 1)
+                            )
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(DesignSpacing.xl)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
             }
         }
         .background(DesignColors.contentCanvas)

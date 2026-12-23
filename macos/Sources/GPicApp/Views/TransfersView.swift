@@ -52,107 +52,183 @@ struct TransfersView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Telemetry Hero Header
+    // MARK: - Telemetry Hero Header (Mintday Sage-Mint / Forest Bento)
 
     private var telemetryHeader: some View {
-        VStack(alignment: .leading, spacing: DesignSpacing.md) {
-            HStack(alignment: .center, spacing: DesignSpacing.sm) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: DesignSpacing.sm) {
-                        Text(appState.isUploading ? "Uploading to Google Photos" : "Transfer Run Summary")
-                            .font(DesignFont.title3)
+        ZStack {
+            if appState.isUploading {
+                FlyingTransferParticles(isActive: appState.isUploading)
+                    .padding(.horizontal, DesignSpacing.lg)
+                    .padding(.vertical, DesignSpacing.xs)
+            }
 
-                        StatusBadge(
-                            label: appState.runPhaseLabel,
-                            tone: phaseTone,
-                            icon: phaseIcon
-                        )
+            VStack(alignment: .leading, spacing: DesignSpacing.md) {
+                HStack(alignment: .center, spacing: DesignSpacing.md) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: DesignSpacing.sm) {
+                            Text(appState.isUploading ? "Uploading to Google Photos" : "Transfer Run Summary")
+                                .font(DesignFont.title3)
+                                .foregroundStyle(DesignColors.bentoMintInk)
+
+                            StatusBadge(
+                                label: appState.runPhaseLabel,
+                                tone: phaseTone,
+                                icon: phaseIcon
+                            )
+                        }
+
+                        if let acct = appState.runAccount, !acct.isEmpty {
+                            Text("Account: \(acct)")
+                                .font(DesignFont.footnote)
+                                .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                        }
                     }
 
-                    if let acct = appState.runAccount, !acct.isEmpty {
-                        Text("Account: \(acct)")
-                            .font(DesignFont.footnote)
-                            .foregroundStyle(.secondary)
+                    Spacer()
+
+                    if appState.isUploading {
+                        Button(role: .destructive) {
+                            appState.requestCancelUpload()
+                        } label: {
+                            Label(
+                                appState.isCancelling ? "Cancelling…" : "Cancel",
+                                systemImage: "stop.circle.fill"
+                            )
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(appState.isCancelling)
+                        .help("Gracefully cancel upload and flush resume cache (⌘.)")
+                    } else if appState.retryableTransferCount > 0 {
+                        Button {
+                            appState.retryFailed()
+                        } label: {
+                            Label("Retry Failed (\(appState.retryableTransferCount))", systemImage: "arrow.clockwise")
+                                .monospacedDigit()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .help("Queue failed and cancelled items for retry (⌘R)")
                     }
+
+                    SpotArtView(
+                        name: "spot_vault",
+                        size: 58,
+                        fallbackSymbol: "icloud.and.arrow.up.fill",
+                        fallbackTint: DesignColors.bentoMintAccent
+                    )
                 }
 
-                Spacer()
-
-                if appState.isUploading {
-                    Button(role: .destructive) {
-                        appState.requestCancelUpload()
-                    } label: {
-                        Label(
-                            appState.isCancelling ? "Cancelling…" : "Cancel",
-                            systemImage: "stop.circle.fill"
+                VStack(alignment: .leading, spacing: DesignSpacing.md) {
+                    HStack(alignment: .center, spacing: DesignSpacing.md) {
+                        SegmentedPillMeter(
+                            progress: appState.overallProgressFraction,
+                            segments: 10,
+                            activeColor: appState.isCancelling ? .orange : DesignColors.bentoMintAccent,
+                            inactiveColor: DesignColors.bentoMintDivider,
+                            height: 22,
+                            spacing: 5
                         )
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(appState.isCancelling)
-                    .help("Gracefully cancel upload and flush resume cache (⌘.)")
-                } else if appState.retryableTransferCount > 0 {
-                    Button {
-                        appState.retryFailed()
-                    } label: {
-                        Label("Retry Failed (\(appState.retryableTransferCount))", systemImage: "arrow.clockwise")
+                        .accessibilityLabel("Overall upload progress")
+
+                        Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .foregroundStyle(DesignColors.bentoMintInk)
+                            .contentTransition(.numericText())
+                            .animation(.spring(response: 0.35, dampingFraction: 0.84), value: appState.overallProgressPercentInt)
+                            .frame(width: 68, alignment: .trailing)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .help("Queue failed and cancelled items for retry (⌘R)")
+
+                    Rectangle()
+                        .fill(DesignColors.bentoMintDivider)
+                        .frame(height: 1)
+
+                    HStack(spacing: DesignSpacing.lg) {
+                        bentoTelemetryMetric(
+                            title: "Speed",
+                            value: appState.isUploading
+                                ? ByteFormat.speed(appState.currentSpeedBytesPerSecond)
+                                : "—",
+                            icon: "speedometer",
+                            tint: appState.isUploading ? DesignColors.bentoMintAccent : DesignColors.bentoMintSubtleInk
+                        )
+                        .animation(.spring(response: 0.35, dampingFraction: 0.84), value: Int(appState.currentSpeedBytesPerSecond / 100_000))
+
+                        bentoTelemetryMetric(
+                            title: "ETA",
+                            value: appState.isUploading
+                                ? ByteFormat.eta(appState.estimatedEtaSeconds)
+                                : "—",
+                            icon: "hourglass"
+                        )
+                        .animation(.spring(response: 0.35, dampingFraction: 0.84), value: Int(appState.estimatedEtaSeconds ?? -1))
+
+                        bentoTelemetryMetric(
+                            title: "Elapsed",
+                            value: ByteFormat.duration(appState.elapsedSeconds),
+                            icon: "timer"
+                        )
+                        .animation(.spring(response: 0.35, dampingFraction: 0.84), value: Int(appState.elapsedSeconds))
+
+                        bentoTelemetryMetric(
+                            title: "Progress",
+                            value: "\(appState.completedFilesCount) / \(max(appState.totalRunFiles, appState.transferItems.count))",
+                            subtitle: "\(ByteFormat.bytes(appState.completedAndActiveBytes)) / \(ByteFormat.bytes(max(appState.totalRunBytes, appState.completedAndActiveBytes)))",
+                            icon: "arrow.up.doc"
+                        )
+                        .animation(.spring(response: 0.35, dampingFraction: 0.84), value: appState.completedFilesCount)
+                    }
                 }
             }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: DesignSpacing.md) {
-                    GPicLinearProgressBar(
-                        value: appState.overallProgressFraction,
-                        tint: appState.isCancelling ? .orange : nil,
-                        height: 7
-                    )
-                    .accessibilityLabel("Overall upload progress")
-
-                    Text(String(format: "%.1f%%", appState.overallProgressFraction * 100.0))
-                        .font(DesignFont.headline)
-                        .monospacedDigit()
-                        .frame(width: 56, alignment: .trailing)
-                }
-
-                HStack(spacing: DesignSpacing.lg) {
-                    MetricTile(
-                        title: "Speed",
-                        value: appState.isUploading
-                            ? ByteFormat.speed(appState.currentSpeedBytesPerSecond)
-                            : "—",
-                        icon: "speedometer",
-                        tint: appState.isUploading ? .accentColor : .secondary
-                    )
-
-                    MetricTile(
-                        title: "ETA",
-                        value: appState.isUploading
-                            ? ByteFormat.eta(appState.estimatedEtaSeconds)
-                            : "—",
-                        icon: "hourglass"
-                    )
-
-                    MetricTile(
-                        title: "Elapsed",
-                        value: ByteFormat.duration(appState.elapsedSeconds),
-                        icon: "timer"
-                    )
-
-                    MetricTile(
-                        title: "Progress",
-                        value: "\(appState.completedFilesCount) / \(max(appState.totalRunFiles, appState.transferItems.count))",
-                        subtitle: "\(ByteFormat.bytes(appState.completedAndActiveBytes)) / \(ByteFormat.bytes(max(appState.totalRunBytes, appState.completedAndActiveBytes)))",
-                        icon: "arrow.up.doc"
-                    )
-                }
-            }
+            .padding(DesignSpacing.lg)
         }
-        .gpicCard(radius: DesignRadius.card, prominent: true, padding: DesignSpacing.lg)
+        .background(
+            RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                .fill(DesignColors.bentoMintGradient)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DesignRadius.bento, style: .continuous)
+                .strokeBorder(DesignColors.bentoMintBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.06), radius: 8, y: 3)
         .padding(DesignSpacing.lg)
         .background(DesignColors.windowBackground.opacity(0.65))
+    }
+
+    private func bentoTelemetryMetric(
+        title: String,
+        value: String,
+        subtitle: String? = nil,
+        icon: String,
+        tint: Color = DesignColors.bentoMintInk
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: DesignSpacing.xs) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                Text(title)
+                    .font(DesignFont.subheadline)
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.system(.title3, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .contentTransition(.numericText())
+                .lineLimit(1)
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(DesignFont.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(DesignColors.bentoMintSubtleInk)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title): \(value)")
     }
 
     private var phaseTone: StatusTone {
