@@ -31,7 +31,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/mac-hero.png" alt="GPic v0.6.0 native macOS SwiftUI app showing elevated sidebar account pill, media type filter chips, RAW and photo thumbnail grid with Quick Look, and full-width right Plan Inspector with sticky frosted gradient CTA" width="100%">
+  <img src="docs/images/mac-hero.png" alt="GPic v0.7.0 native macOS SwiftUI app showing Mintday Pastel Bento Plan Inspector with 2.5D spot art, external drive staging card, media filter chips, and photographic thumbnail grid" width="100%">
 </p>
 
 <table>
@@ -305,10 +305,10 @@ Requires macOS 14+ and `gpic-desktop` installed in `PATH` (or configured under `
 
 **Option A — Prebuilt Apple Silicon app (GitHub Releases):**
 
-Download `GPic-0.6.1-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
+Download `GPic-0.7.0-macos-arm64.zip` from [GitHub Releases](https://github.com/debakarr/gpic-desktop/releases), unzip `GPic.app` into `/Applications`, and clear the ad-hoc signature quarantine flag once:
 
 ```bash
-unzip GPic-0.6.1-macos-arm64.zip -d /Applications
+unzip GPic-0.7.0-macos-arm64.zip -d /Applications
 xattr -dr com.apple.quarantine /Applications/GPic.app
 gpic ui ./DJI_Trip
 ```
@@ -340,21 +340,21 @@ uv build
 
 Prebuilt artifacts are attached to each [GitHub Release](https://github.com/debakarr/gpic-desktop/releases) (and Python packages are published to [PyPI](https://pypi.org/project/gpic-desktop/)):
 
-- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.6.1-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
-- **Python CLI / TUI:** `gpic_desktop-0.6.1-py3-none-any.whl` and `gpic_desktop-0.6.1.tar.gz`
+- **macOS App (Apple Silicon, macOS 14+):** `GPic-0.7.0-macos-arm64.zip` (ad-hoc signed `GPic.app` bundle)
+- **Python CLI / TUI:** `gpic_desktop-0.7.0-py3-none-any.whl` and `gpic_desktop-0.7.0.tar.gz`
 
 Install directly from a downloaded Python release artifact:
 
 ```bash
-pip install gpic_desktop-0.6.1-py3-none-any.whl
+pip install gpic_desktop-0.7.0-py3-none-any.whl
 # or with TUI extras
-pip install "gpic_desktop-0.6.1-py3-none-any.whl[tui]"
+pip install "gpic_desktop-0.7.0-py3-none-any.whl[tui]"
 ```
 
 Build locally from source:
 
 ```bash
-uv build                        # outputs dist/gpic_desktop-0.6.1-py3-none-any.whl and dist/gpic_desktop-0.6.1.tar.gz
+uv build                        # outputs dist/gpic_desktop-0.7.0-py3-none-any.whl and dist/gpic_desktop-0.7.0.tar.gz
 ./macos/scripts/build_app.sh    # outputs macos/build/GPic.app
 ```
 

@@ -4,6 +4,16 @@ All notable changes to `gpic` (`debakarr/gpic-desktop`) are documented in this f
 
 This project follows [Semantic Versioning](https://semver.org/). Protocol wire schemas, error codes, and conformance fixtures are versioned independently in [`debakarr/gpic-core`](https://github.com/debakarr/gpic-core) using `core-vN` tags and pinned via `core.version`.
 
+## [0.7.0] - 2026-12-23
+
+### Improved
+- **Native macOS App (`GPic.app`) — Mintday Pastel Bento UI & Spring Motion**:
+  - Bundled custom 2.5D Nano Banana 3 spot art (`spot_vault.png`, `spot_camera.png`) into `GPic.app/Contents/Resources/` and added adaptive Light/Dark Mintday bento tokens (Sage-Mint hero, Sky-Blue rhythm, Warm-Peach external drive, Deep Forest Charcoal / Sage CTA).
+  - **Plan Inspector:** Sage-Mint `UPLOAD PLAN` bento hero card with `spot_vault` and rolling `.contentTransition(.numericText())` counts, Warm-Peach `EXTERNAL DRIVE` callout card with `spot_camera` and inline local staging toggle when `/Volumes/...` media is queued, and Deep Forest Charcoal sticky CTA pill.
+  - **Transfers View:** Deep forest Sage-Mint telemetry hero with 10-segment spring `SegmentedPillMeter`, live `FlyingTransferParticles` (`TimelineView` + `Canvas`) arcing into the 2.5D photo vault, rolling speed/ETA/`%`, and preserved cyan per-file `Staging` progress bars.
+  - **History View:** Added interactive Sky-Blue **`YOUR BACKUP RHYTHM`** 7-day capsule bar chart with spring day-halo selection, rolling daily volume/file totals, and day filtering while preserving the stable `HStack` + `Divider` layout.
+  - Updated `README.md` screenshots (`mac-hero.png`, `mac-transfers.png`, `mac-history.png`, `mac-accounts-doctor.png`) and verified `minos 14.0, sdk 27.3` linkage + 20/20 Swift tests.
+
 ## [0.6.1] - 2026-12-12
 
 ### Improved

@@ -357,7 +357,7 @@ final class AppState {
 
     var configShow: ConfigShowResponse?
     var statusResponse: StatusResponse?
-    var cliVersion: String = "0.6.1"
+    var cliVersion: String = "0.7.0"
     var resolvedCLIPath: String = ""
     var customCLIPath: String = ""
 

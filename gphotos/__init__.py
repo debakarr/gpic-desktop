@@ -26,7 +26,7 @@ def get_package_version() -> str:
     except OSError:
         pass
 
-    return "0.6.1"
+    return "0.7.0"
 
 
 __version__ = get_package_version()
