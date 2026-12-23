@@ -64,7 +64,7 @@ enum ScreenshotExporter {
         }
         try render(
             view: transfersView,
-            size: CGSize(width: 1280, height: 780),
+            size: CGSize(width: 1280, height: 830),
             colorScheme: .dark,
             to: outputDirectory.appendingPathComponent("mac-transfers.png")
         )
@@ -1320,8 +1320,8 @@ private struct SnapshotHistoryPane: View {
 
     var body: some View {
         let days = BackupRhythmBuilder.buildLast7Days(from: appState.historyEntries)
-        // Highlight the penultimate active day (e.g. 15 Apr) to showcase the Mintday cobalt day halo
-        let selectedDay = days.dropLast().last?.date ?? days.last?.date
+        // Highlight the latest active day so the Mintday cobalt day halo shows live telemetry in any timezone
+        let selectedDay = days.reversed().first(where: { $0.totalBytes > 0 })?.date ?? days.last?.date
         let selectedEntry = appState.historyEntries.dropFirst().first ?? appState.historyEntries.first
 
         VStack(spacing: 0) {
